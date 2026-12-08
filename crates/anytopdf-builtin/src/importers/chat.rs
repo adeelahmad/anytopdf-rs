@@ -170,7 +170,8 @@ fn detect_zip(path: &Path) -> Option<Detected> {
     let names: Vec<String> = archive
         .file_names()
         .take(MAX_ZIP_ENTRIES)
-        .map(str::to_string)
+        .filter_map(Result::ok)
+        .map(std::borrow::Cow::into_owned)
         .collect();
     for name in &names {
         if file_name(name) == "users.json" {
@@ -345,7 +346,8 @@ fn parse_slack_zip(
     let names: Vec<String> = archive
         .file_names()
         .take(MAX_ZIP_ENTRIES)
-        .map(str::to_string)
+        .filter_map(Result::ok)
+        .map(std::borrow::Cow::into_owned)
         .collect();
     for name in names {
         let Some(rest) = name.strip_prefix(root) else {
@@ -399,9 +401,13 @@ impl Store {
     fn zip(path: &Path, base: &str) -> Result<Self> {
         let archive = open_zip(path).context("read zip archive")?;
         let mut by_name: HashMap<String, Option<String>> = HashMap::new();
-        for name in archive.file_names().take(MAX_ZIP_ENTRIES) {
+        for name in archive
+            .file_names()
+            .take(MAX_ZIP_ENTRIES)
+            .filter_map(Result::ok)
+        {
             by_name
-                .entry(file_name(name).to_string())
+                .entry(file_name(&name).to_string())
                 .and_modify(|v| *v = None)
                 .or_insert_with(|| Some(name.to_string()));
         }
