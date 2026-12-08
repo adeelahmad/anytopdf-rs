@@ -62,7 +62,8 @@ fn is_zip_document(path: &Path) -> bool {
     };
     archive
         .file_names()
-        .any(|n| ZIP_DOCUMENT_MARKERS.contains(&n))
+        .filter_map(Result::ok)
+        .any(|n| ZIP_DOCUMENT_MARKERS.contains(&n.as_ref()))
 }
 
 fn detect(path: &Path) -> Option<(Kind, ProbeScore)> {
@@ -192,7 +193,13 @@ fn extract_zip(ex: &mut Extractor<'_>, path: &Path) -> Result<()> {
                 continue;
             }
         };
-        let name = entry.name().to_string();
+        let name = match entry.name() {
+            Ok(name) => name.into_owned(),
+            Err(e) => {
+                ex.warn(format!("entry {i} was not imported: {e}"));
+                continue;
+            }
+        };
         if entry.is_dir() || is_hidden(&name) {
             continue;
         }
