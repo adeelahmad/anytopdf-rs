@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>anytopdf: a private search engine for everything you keep</title>
+<meta name="description" content="Photos, scans, chats, email, video and Office files become searchable PDFs you can search and question offline. Scroll through a real run.">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self'; style-src 'self'; script-src 'self'">
+<link rel="stylesheet" href="site.css">
+
+</head>
+<body>
+<header class="hero">
+  <p class="eyebrow">anytopdf</p>
+  <h1>Everything you keep.<br>One searchable PDF.</h1>
+  <p class="lede">Photos, scans, chats, email, video and Office files go in. A PDF that looks like the originals comes out, with an invisible layer of everything anytopdf read, heard and saw. Search it and ask it questions, offline.</p>
+  <p class="cue">Scroll to watch a real run</p>
+</header>
+
+<section id="assemble" class="assemble" aria-label="Four files become one PDF">
+  <div class="stage">
+    <div class="scene" id="scene">
+      <figure class="card page" data-from="0,-60,-6"><img src="shots/page-provenance.jpg" alt="Provenance page listing every source and its SHA-256"><figcaption>provenance page</figcaption></figure>
+      <figure class="card" data-from="-46,-30,-18"><img src="shots/receipt.jpg" alt="Phone photo of a receipt, taken at an angle"><figcaption>receipt.jpg</figcaption></figure>
+      <figure class="card page" data-from="44,-28,14"><img src="shots/page-chat.jpg" alt="WhatsApp chat page"><figcaption>WhatsApp Chat with Sam.txt</figcaption></figure>
+      <figure class="card page" data-from="-40,30,10"><img src="shots/page-email.jpg" alt="Email page"><figcaption>order-shipped.eml</figcaption></figure>
+      <figure class="card page" data-from="42,32,-12"><img src="shots/page-note.jpg" alt="Markdown note page"><figcaption>shed.md</figcaption></figure>
+      <figure class="card page top" data-from="0,60,4"><img src="shots/page-receipt.jpg" alt="The receipt, flattened into a PDF page"><figcaption>receipt.jpg</figcaption></figure>
+      <figure class="layer layer-text"><img src="shots/layer.png" alt="The receipt page with every word of its hidden text layer outlined"></figure>
+      <figure class="layer layer-index"><img src="shots/terminal-extract.png" alt="The manifest embedded in the PDF: every source with its SHA-256"></figure>
+    </div>
+    <ol class="captions" aria-live="polite">
+      <li data-at="0">Four things from a normal week: a receipt photo, a chat, an email, a note.</li>
+      <li data-at="0.3">anytopdf flattens, reads and stacks them into one PDF.</li>
+      <li data-at="0.55">Pull the page apart: the picture you see, an invisible layer of every word it read, and a manifest with each source's SHA-256.</li>
+      <li data-at="0.85">One file. It is its own index.</li>
+    </ol>
+    <div class="labels" aria-hidden="true">
+      <span class="lab lab-page">What you see</span>
+      <span class="lab lab-text">What search finds</span>
+      <span class="lab lab-index">What proves where it came from</span>
+    </div>
+  </div>
+</section>
+
+<section id="walk" class="walk" aria-label="Feature walkthrough">
+  <div class="screen" aria-hidden="true">
+    <div class="frame">
+      <img data-shot="terminal-convert.png" src="shots/terminal-convert.png" alt="">
+      <img data-shot="before-after.png" src="shots/before-after.png" alt="">
+      <img data-shot="terminal-text.png" src="shots/terminal-text.png" alt="">
+      <img data-shot="boxes.jpg" src="shots/boxes.jpg" alt="">
+      <img data-shot="terminal-extract.png" src="shots/terminal-extract.png" alt="">
+      <img data-shot="terminal-search.png" src="shots/terminal-search.png" alt="">
+      <img data-shot="terminal-ask.png" src="shots/terminal-ask.png" alt="">
+      <img data-shot="terminal-doctor.png" src="shots/terminal-doctor.png" alt="">
+    </div>
+    <ol class="dots"></ol>
+  </div>
+  <div class="steps">
+    <article class="step" data-shot="terminal-convert.png">
+      <p class="num">01</p>
+      <h2>Point it at a folder</h2>
+      <p><code>anytopdf inbox --index -o inbox.pdf</code> turns a mixed folder into one PDF and adds it to a local search index. One binary, no cloud.</p>
+      <img class="inline" src="shots/terminal-convert.png" alt="Terminal: anytopdf converts the inbox folder into inbox.pdf">
+    </article>
+    <article class="step" data-shot="before-after.png">
+      <p class="num">02</p>
+      <h2>Phone photos come out flat</h2>
+      <p>An angled receipt on a desk becomes a straight, cropped page. A search for "total" lands on the right words.</p>
+      <img class="inline" src="shots/before-after.png" alt="The angled receipt photo next to the flattened PDF page with 'total' highlighted">
+    </article>
+    <article class="step" data-shot="terminal-text.png">
+      <p class="num">03</p>
+      <h2>An invisible text layer</h2>
+      <p>OCR words sit under the image, word-aligned. Ctrl+F, Spotlight, <code>pdftotext</code> and your RAG pipeline find them.</p>
+      <img class="inline" src="shots/terminal-text.png" alt="Terminal: pdftotext reads the words from the PDF's hidden layer">
+    </article>
+    <article class="step" data-shot="boxes.jpg">
+      <p class="num">04</p>
+      <h2>See what it found</h2>
+      <p><code>--draw-boxes</code> outlines OCR words, objects and faces on the page. The source image is never changed.</p>
+      <img class="inline" src="shots/boxes.jpg" alt="The receipt page with OCR boxes drawn on it">
+    </article>
+    <article class="step" data-shot="terminal-extract.png">
+      <p class="num">05</p>
+      <h2>The file is its own index</h2>
+      <p>A manifest with SHA-256 hashes and per-page chunks is embedded in the PDF. <code>anytopdf extract --json</code> reads it back.</p>
+      <img class="inline" src="shots/terminal-extract.png" alt="Terminal: anytopdf extract lists each source with its hash">
+    </article>
+    <article class="step" data-shot="terminal-search.png">
+      <p class="num">06</p>
+      <h2>Search everything you converted</h2>
+      <p><code>anytopdf search northwind</code> finds the receipt photo, the chat and the email at once, with file and page.</p>
+      <img class="inline" src="shots/terminal-search.png" alt="Terminal: anytopdf search finds Northwind in several files">
+    </article>
+    <article class="step" data-shot="terminal-ask.png">
+      <p class="num">07</p>
+      <h2>Ask it a question</h2>
+      <p><code>anytopdf ask</code> returns ranked passages that cite file and page, and writes an answer with any local LLM.</p>
+      <img class="inline" src="shots/terminal-ask.png" alt="Terminal: anytopdf ask returns the passage with the total">
+    </article>
+    <article class="step" data-shot="terminal-doctor.png">
+      <p class="num">08</p>
+      <h2>Runs on your machine</h2>
+      <p><code>anytopdf doctor</code> shows which local engines it found: OCR, FFmpeg, Whisper, models. Nothing leaves your computer.</p>
+      <img class="inline" src="shots/terminal-doctor.png" alt="Terminal: anytopdf doctor lists local providers">
+    </article>
+  </div>
+</section>
+
+<footer class="cta">
+  <h2>Try it on your own inbox</h2>
+  <pre><code>curl -fsSL https://raw.githubusercontent.com/adeelahmad/anytopdf-rs/main/install.sh | sh
+anytopdf ~/inbox --index -o inbox.pdf</code></pre>
+  <p><a href="https://github.com/adeelahmad/anytopdf-rs">github.com/adeelahmad/anytopdf-rs</a> · MIT or Apache-2.0 · every screenshot here comes from a real run (<code>docs/site/capture.py</code>)</p>
+</footer>
+<script src="site.js"></script>
+</body>
+</html>
