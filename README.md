@@ -44,6 +44,29 @@ makes the file its own index.
 <sub>Both images come from a real run of the release binary
 (`python3 docs/demo/record.py`); nothing is mocked.</sub>
 
+### Scroll through it
+
+<p align="center">
+  <a href="https://adeelahmad.github.io/anytopdf-rs/"><img alt="Scroll walkthrough: a receipt photo, a chat, an email and a note fly together into one PDF, the page splits into its picture, its invisible text layer and its manifest, then each feature is shown one step at a time" src="docs/site/preview.gif" width="80%"></a>
+</p>
+
+The [scroll walkthrough](https://adeelahmad.github.io/anytopdf-rs/) (also as
+[MP4](docs/site/preview.mp4), or open `docs/site/index.html` locally) assembles a
+real run into one PDF, pulls the page apart into its layers, then walks one
+feature at a time:
+
+1. **Point it at a folder**: `anytopdf inbox --index -o inbox.pdf`
+2. **Phone photos come out flat**: an angled receipt becomes a straight page
+3. **An invisible text layer**: OCR words under the image, found by Ctrl+F and `pdftotext`
+4. **See what it found**: `--draw-boxes` outlines OCR words, objects and faces
+5. **The file is its own index**: an embedded manifest that `anytopdf extract --json` reads back
+6. **Search everything you converted**: `anytopdf search northwind`
+7. **Ask it a question**: `anytopdf ask` cites file and page
+8. **Runs on your machine**: `anytopdf doctor` lists the local engines
+
+<sub>Screenshots come from `python3 docs/site/capture.py`; the preview from
+`node docs/site/preview.mjs`.</sub>
+
 ## What it does
 
 | | |

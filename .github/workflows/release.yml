@@ -57,7 +57,7 @@ jobs:
           - runner: ubuntu-24.04-arm
             target: aarch64-unknown-linux-musl
             no_default_features: '1'
-          - runner: macos-14
+          - runner: macos-15
             target: aarch64-apple-darwin
             no_default_features: '0'
           - runner: macos-15-intel
