@@ -225,7 +225,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("dtolnay/rust-toolchain@1.92.0", verify)
         self.assertIn("components: rustfmt, clippy", verify)
         self.assertIn("make ci", verify)
-        for runner in ("ubuntu-24.04", "macos-14", "windows-2025"):
+        for runner in ("ubuntu-24.04", "macos-15", "windows-2025"):
             self.assertIn(runner, verify)
         package = job_source(self.release, "package")
         targets = re.findall(r"^\s+target:\s*([\w-]+)\s*$", package, re.MULTILINE)
