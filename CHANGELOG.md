@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+### Behaviour changes
+
+- `convert` draws a live progress line on a terminal (files read, analysis pass,
+  current file, time left), checks free disk space before starting and stops
+  cleanly before a disk fills. Every finished file and page step is saved in a run
+  folder (`<data dir>/runs`, or `--work-dir`), so rerunning the same command after
+  a crash, Ctrl-C or full disk continues instead of starting over (`resume.reused`
+  notice); the folder is deleted on success. `--no-resume` and `--no-space-check`
+  turn these off.
+
 ## 0.5.0
 
 Apache Tika for every format no built-in importer reads.
