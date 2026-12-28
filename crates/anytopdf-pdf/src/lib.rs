@@ -5,6 +5,7 @@ use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 mod attachments;
 mod boxes;
+mod contents;
 mod fonts;
 #[cfg(test)]
 mod injection_tests;
@@ -14,6 +15,7 @@ mod pdfa_text;
 mod provenance;
 pub use attachments::{CHUNKS_FILE, EmbeddedFile, MANIFEST_FILE, embed_files, read_embedded_files};
 pub use boxes::{BoxKind, DRAW_BOXES_KEY, box_kinds_value, parse_box_kinds};
+pub use contents::{PAGE_HEADER_KEY, TOC_KEY};
 use fonts::{find_system_font, subset_document_font};
 use layout::{
     TEXT_FONT_PT, TEXT_LINE_PT, TEXT_MARGIN_MM, TEXT_PAGE_H_MM, TEXT_PAGE_W_MM, annotation_line,
@@ -77,6 +79,13 @@ impl Renderer for SearchablePdfRenderer {
         let mut pdf_warnings = Vec::new();
         let mut own_warnings = Vec::new();
         let mut pages = Vec::new();
+        for (key, what) in [(TOC_KEY, "--toc"), (PAGE_HEADER_KEY, "--page-header")] {
+            if contents::flag(graph, key) {
+                own_warnings.push(format!(
+                    "{what} needs the pdfa renderer; the pdf renderer ignores it"
+                ));
+            }
+        }
 
         let font_bytes = self.unicode_font.as_ref().map(fs::read).transpose()?;
         let face = font_bytes

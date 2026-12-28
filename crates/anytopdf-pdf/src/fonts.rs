@@ -29,6 +29,14 @@ pub(crate) fn subset_document_font(bytes: &[u8], graph: &DocumentGraph) -> Resul
             characters.extend(annotation.provider.chars());
         }
     }
+    // The table of contents and page headers shorten long titles with an ellipsis,
+    // and Office symbol bullets are drawn with their Unicode stand-ins.
+    characters.insert('…');
+    let stand_ins: Vec<char> = characters
+        .iter()
+        .flat_map(|c| symbol_substitutes(*c).iter().copied())
+        .collect();
+    characters.extend(stand_ins);
     let face = ttf_parser::Face::parse(bytes, 0)?;
     let mut glyphs = BTreeSet::from([0]);
     glyphs.extend(
@@ -120,6 +128,26 @@ pub(crate) fn find_fallback_fonts() -> Vec<PathBuf> {
         .filter(|p| p.exists()),
     );
     fonts
+}
+
+/// Unicode stand-ins, best first, for the private-use codes that Word and
+/// PowerPoint use for Symbol and Wingdings bullets.
+pub(crate) fn symbol_substitutes(ch: char) -> &'static [char] {
+    match ch {
+        '\u{f0b7}' | '\u{f09f}' => &['\u{2022}', '*'], // Symbol bullet
+        '\u{f0a7}' => &['\u{25aa}', '\u{2022}', '*'],  // Wingdings small square
+        '\u{f06e}' => &['\u{25a0}', '\u{2022}', '*'],  // Wingdings black square
+        '\u{f06f}' | '\u{f071}' => &['\u{25a1}', '\u{2022}', '*'], // Wingdings white square
+        '\u{f076}' => &['\u{2756}', '\u{2022}', '*'],  // Wingdings diamond of four
+        '\u{f0d8}' => &['\u{27a2}', '\u{25ba}', '>'],  // Wingdings arrowhead
+        '\u{f0e0}' | '\u{f0e8}' => &['\u{2192}', '>'], // Wingdings arrow
+        '\u{f0fc}' => &['\u{2713}', '\u{221a}', '*'],  // Wingdings check mark
+        '\u{f0a8}' => &['\u{2666}', '\u{2022}', '*'],  // Symbol diamond
+        '\u{f02d}' => &['\u{2212}', '-'],              // Symbol minus
+        '\u{f0d2}' => &['\u{00ae}'],
+        '\u{f0d3}' => &['\u{00a9}'],
+        _ => &[],
+    }
 }
 
 #[cfg(test)]

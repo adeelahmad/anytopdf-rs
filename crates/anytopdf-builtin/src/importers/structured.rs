@@ -1,11 +1,12 @@
-//! Structured data (JSON, JSON Lines) importer.
+//! Structured data (JSON, JSON Lines, CSV, TSV) importer.
 //!
 //! Records (JSON Lines, a top-level array of objects, or the main array of an
 //! API response such as `{"data": [...]}`) become one text unit each, so each
 //! record is its own RAG chunk anchored to its exact bytes. Records flow onto
 //! shared pages instead of starting a page each. Any other document becomes an
-//! indented outline, split by top-level member when it is long.
-use crate::structured::{self, Node, Segment, json};
+//! indented outline, split by top-level member when it is long. CSV and TSV rows
+//! become records too, one `column: value` line per field.
+use crate::structured::{self, Node, Segment, csv, json};
 use anyhow::{Context, Result};
 use anytopdf_core::*;
 use std::fs;
@@ -58,6 +59,7 @@ const SNIFF_BYTES: u64 = 8 * 1024;
 /// a `.txt` holding JSON stays text but an unnamed or `.log` JSON file does not.
 const JSON_SNIFF: ProbeScore = ProbeScore(250);
 const LINES_EXTENSIONS: [&str; 3] = ["jsonl", "ndjson", "jsonlines"];
+const TABLE_EXTENSIONS: [&str; 2] = ["csv", "tsv"];
 
 pub const FORMAT_KEY: &str = "structured.format";
 pub const SHAPE_KEY: &str = "structured.shape";
@@ -81,9 +83,15 @@ impl Plugin for StructuredImporter {
             extensions: ["json"]
                 .into_iter()
                 .chain(LINES_EXTENSIONS)
+                .chain(TABLE_EXTENSIONS)
                 .map(String::from)
                 .collect(),
-            mime_types: vec!["application/json".into(), "application/x-ndjson".into()],
+            mime_types: vec![
+                "application/json".into(),
+                "application/x-ndjson".into(),
+                "text/csv".into(),
+                "text/tab-separated-values".into(),
+            ],
             priority: 50,
         }
     }
@@ -112,9 +120,12 @@ impl Importer for StructuredImporter {
         let bytes =
             fs::read(&source.path).with_context(|| format!("read {}", source.path.display()))?;
         let name = basename(&source.path);
-        let lines_by_name = LINES_EXTENSIONS.contains(&extension(&source).as_str());
+        let ext = extension(&source);
+        let lines_by_name = LINES_EXTENSIONS.contains(&ext.as_str());
         let mut warnings = Vec::new();
-        let units = if lines_by_name {
+        let units = if TABLE_EXTENSIONS.contains(&ext.as_str()) {
+            self.table(&mut source, &bytes, ext == "tsv", &name, &mut warnings)
+        } else if lines_by_name {
             self.json_lines(&mut source, &bytes, &name, &mut warnings)
         } else {
             match json::parse_document(&bytes) {
@@ -219,6 +230,90 @@ impl StructuredImporter {
             .insert("structured.records".into(), units.len().to_string());
         if units.is_empty() {
             units.push(Unit::text(source.id, String::new()));
+        }
+        units
+    }
+
+    /// CSV or TSV: the first row names the columns and every later row becomes a
+    /// record unit of `column: value` lines anchored to the row's bytes.
+    fn table(
+        &self,
+        source: &mut SourceRecord,
+        bytes: &[u8],
+        tsv: bool,
+        name: &str,
+        warnings: &mut Vec<String>,
+    ) -> Vec<Unit> {
+        let text = match std::str::from_utf8(bytes) {
+            Ok(text) => std::borrow::Cow::Borrowed(text),
+            Err(_) => {
+                warnings.push(
+                    Diagnostic::new(
+                        DiagnosticCode::LossyDecode,
+                        format!("{name} is not valid UTF-8; unreadable bytes were replaced"),
+                    )
+                    .to_string(),
+                );
+                String::from_utf8_lossy(bytes)
+            }
+        };
+        let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
+        let offset = bytes.len() - text.len();
+        let delimiter = csv::delimiter(text, tsv);
+        let mut rows = csv::parse(text, delimiter).into_iter();
+        source
+            .metadata
+            .insert(FORMAT_KEY.into(), if tsv { "tsv" } else { "csv" }.into());
+        source.metadata.insert(SHAPE_KEY.into(), "records".into());
+        let Some(header) = rows.next() else {
+            source
+                .metadata
+                .insert("structured.records".into(), "0".into());
+            return vec![Unit::text(source.id, String::new())];
+        };
+        let columns: Vec<String> = header
+            .fields
+            .iter()
+            .enumerate()
+            .map(|(i, c)| {
+                let c = c.trim();
+                if c.is_empty() {
+                    format!("column {}", i + 1)
+                } else {
+                    c.to_string()
+                }
+            })
+            .collect();
+        let mut units = Vec::new();
+        for row in rows {
+            let body: Vec<String> = row
+                .fields
+                .iter()
+                .enumerate()
+                .filter(|(_, v)| !v.trim().is_empty())
+                .map(|(i, v)| {
+                    let column = columns
+                        .get(i)
+                        .cloned()
+                        .unwrap_or_else(|| format!("column {}", i + 1));
+                    format!("{column}: {}", v.replace('\n', " / "))
+                })
+                .collect();
+            let heading = format!("Row {} (line {})", units.len() + 1, row.line);
+            let span = row.span.start + offset..row.span.end + offset;
+            let mut unit = self.record_unit(source, heading, body, Some(&span));
+            unit.metadata
+                .insert("structured.line".into(), row.line.to_string());
+            units.push(unit);
+        }
+        source
+            .metadata
+            .insert("structured.records".into(), units.len().to_string());
+        source
+            .metadata
+            .insert("structured.columns".into(), columns.join(", "));
+        if units.is_empty() {
+            units.push(Unit::text(source.id, columns.join(", ")));
         }
         units
     }
@@ -336,6 +431,29 @@ mod tests {
             Some(Anchor::ByteRange { start, end }) => &bytes[start as usize..end as usize],
             ref other => panic!("expected byte range, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn csv_rows_become_record_units_named_by_the_header() {
+        let dir = tempfile::tempdir().unwrap();
+        let csv = "\u{feff}name,amount,note\r\nTea,4.50,\"hot, green\"\r\nCake,,\r\n";
+        let (outcome, bytes) = import(dir.path(), "spend.csv", csv.as_bytes());
+        assert_eq!(outcome.units.len(), 2);
+        assert_eq!(
+            text(&outcome.units[0]),
+            "Row 1 (line 2)\nname: Tea\namount: 4.50\nnote: hot, green"
+        );
+        assert_eq!(text(&outcome.units[1]), "Row 2 (line 3)\nname: Cake");
+        assert_eq!(span(&bytes, &outcome.units[0]), b"Tea,4.50,\"hot, green\"");
+        let meta = &outcome.source.metadata;
+        assert_eq!(meta[FORMAT_KEY], "csv");
+        assert_eq!(meta["structured.records"], "2");
+        assert_eq!(meta["structured.columns"], "name, amount, note");
+
+        let (tsv, _) = import(dir.path(), "t.tsv", b"a\tb\n1\t2\n");
+        assert_eq!(text(&tsv.units[0]), "Row 1 (line 2)\na: 1\nb: 2");
+        let (semi, _) = import(dir.path(), "s.csv", b"a;b\n1;2\n");
+        assert_eq!(text(&semi.units[0]), "Row 1 (line 2)\na: 1\nb: 2");
     }
 
     #[test]

@@ -1,6 +1,6 @@
 //! Fonts and text drawing for the PDF/A renderer: per-character font fallback,
 //! bidirectional reordering and shaping (rustybuzz, through krilla).
-use crate::fonts::{BUNDLED_FONT, subset_document_font};
+use crate::fonts::{BUNDLED_FONT, subset_document_font, symbol_substitutes};
 use anyhow::{Context, Result, anyhow};
 use anytopdf_core::DocumentGraph;
 use krilla::geom::Point;
@@ -107,11 +107,25 @@ impl FontSet {
         self.faces.iter().position(|f| f.advances.contains_key(&ch))
     }
 
+    /// `ch`, or the Unicode character a Symbol or Wingdings code stands for when no
+    /// font maps `ch` itself (Office bullets arrive as private-use U+F0xx codes).
+    fn resolve(&self, ch: char) -> char {
+        if self.face_for(ch).is_some() {
+            return ch;
+        }
+        symbol_substitutes(ch)
+            .iter()
+            .copied()
+            .find(|c| self.face_for(*c).is_some())
+            .unwrap_or(ch)
+    }
+
     pub(crate) fn has(&self, ch: char) -> bool {
-        self.face_for(ch).is_some()
+        self.face_for(self.resolve(ch)).is_some()
     }
 
     pub(crate) fn measure(&self, ch: char) -> f32 {
+        let ch = self.resolve(ch);
         self.face_for(ch)
             .and_then(|i| self.faces[i].advances.get(&ch).copied())
             .unwrap_or(0.5)
@@ -131,7 +145,11 @@ impl FontSet {
     /// into same-font segments that krilla shapes in the run's direction. Characters no
     /// font maps are skipped (PDF/A forbids `.notdef`) but still advance the pen.
     pub(crate) fn draw(&self, surface: &mut Surface, origin: Point, size: f32, text: &str) {
-        let text: String = text.chars().filter(|c| !c.is_control()).collect();
+        let text: String = text
+            .chars()
+            .filter(|c| !c.is_control())
+            .map(|c| self.resolve(c))
+            .collect();
         if text.is_empty() {
             return;
         }

@@ -6,6 +6,10 @@
 //! bookmarks per source, and the manifest and chunks are PDF/A-3 associated files.
 use crate::attachments::{CHUNKS_FILE, MANIFEST_FILE};
 use crate::boxes::{BoxKind, RectPt, overlay_boxes};
+use crate::contents::{
+    Entry, Folder, PAGE_HEADER_KEY, TOC_HEAD_ROWS, TOC_KEY, TocRow, fit, flag, offset_pages,
+    plan_pages, source_title, source_tree, toc_page_count, toc_rows,
+};
 use crate::fonts::{configured_font, find_fallback_fonts};
 use crate::layout::{
     SEARCH_X_MM, TEXT_FONT_PT, TEXT_LINE_PT, TEXT_MARGIN_MM, TEXT_PAGE_H_MM, TEXT_PAGE_W_MM,
@@ -16,9 +20,10 @@ use crate::pdfa_text::{FontSet, has_rtl};
 use crate::provenance::provenance_lines;
 use anyhow::{Context, Result, anyhow, bail};
 use anytopdf_core::*;
+use krilla::annotation::{Annotation as PdfAnnotation, LinkAnnotation, Target};
 use krilla::color::rgb;
 use krilla::configure::{Archival, ConfigurationBuilder};
-use krilla::destination::XyzDestination;
+use krilla::destination::{Destination, XyzDestination};
 use krilla::embed::{AssociationKind, EmbeddedFile, MimeType};
 use krilla::geom::{Point, Size, Transform};
 use krilla::image::Image;
@@ -32,7 +37,7 @@ use krilla::tagging::{
     Artifact, ArtifactType, ContentTag, Identifier, Node, SpanTag, Tag, TagGroup, TagTree,
 };
 use krilla::{Document, SerializeSettings};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::num::NonZeroU16;
 use std::path::{Path, PathBuf};
@@ -194,12 +199,14 @@ impl Renderer for PdfARenderer {
             ..Default::default()
         };
         let date = pdf_date(created(graph)?)?;
+        let header = flag(graph, PAGE_HEADER_KEY);
         let mut builder = Builder {
             doc: Document::new_with(settings),
             font: &font,
             box_kinds: crate::boxes::requested_kinds(graph),
             pages: 0,
             tree: TagTree::new().with_lang(Some(LANGUAGE.into())),
+            header: header.then(String::new),
         };
         builder.doc.set_metadata(
             Metadata::new()
@@ -210,9 +217,36 @@ impl Renderer for PdfARenderer {
                 .creation_date(date),
         );
 
+        // The table of contents comes first, so its page numbers come from a plan of
+        // the pages that follow it; rendering below lays the pages out the same way.
+        let toc = flag(graph, TOC_KEY);
+        let mut planned = None;
+        if toc {
+            let plan = plan_pages(&graph.units, &|c| font.measure(c));
+            let rows = toc_rows(&source_tree(graph, &plan));
+            let offset = toc_page_count(rows.len());
+            let rows: Vec<TocRow> = rows
+                .into_iter()
+                .map(|r| TocRow {
+                    page: r.page + offset,
+                    ..r
+                })
+                .collect();
+            builder.toc(&rows, offset);
+            planned = Some(offset_pages(&plan, offset));
+        }
+
+        let titles: HashMap<Uuid, String> = graph
+            .sources
+            .iter()
+            .map(|s| (s.id, source_title(s)))
+            .collect();
         let mut unit_pages = BTreeMap::new();
         for run in flow_runs(&graph.units) {
             let unit = &graph.units[run.start];
+            if let Some(label) = &mut builder.header {
+                label.clone_from(titles.get(&unit.source_id).unwrap_or(&String::new()));
+            }
             if let Some(visual) = &unit.visual_path {
                 let start = builder.pages;
                 let mut section = TagGroup::new(Tag::Section);
@@ -224,7 +258,14 @@ impl Renderer for PdfARenderer {
                         crate::layout::unit_dpi(unit, self.dpi),
                     ),
                     Err(e) => {
-                        warnings.push(format!("visual page {} failed: {e:#}", visual.display()))
+                        warnings.push(format!("visual page {} failed: {e:#}", visual.display()));
+                        if toc {
+                            // Keep the planned page so the contents' page numbers hold.
+                            let line =
+                                format!("This page could not be rendered: {}", basename(visual));
+                            let (ids, _) = builder.text_page(&[line.as_str()], &[]);
+                            section.push(paragraph(ids.into_iter().flatten()));
+                        }
                     }
                 }
                 if builder.pages > start {
@@ -245,16 +286,22 @@ impl Renderer for PdfARenderer {
                 }
             }
         }
-        if builder.pages == 0 {
+        if unit_pages.is_empty() {
             bail!("no PDF pages generated");
         }
-        let mut outline = source_outline(graph, &unit_pages);
+        if planned.is_some_and(|p| p != unit_pages) {
+            warnings.push("table of contents page numbers differ from the rendered pages".into());
+        }
+        let mut outline = source_outline(source_tree(graph, &unit_pages));
         if graph
             .metadata
             .get("anytopdf.provenance-page")
             .is_none_or(|v| v != "off")
         {
             let first = builder.pages;
+            if let Some(label) = &mut builder.header {
+                *label = "Provenance".into();
+            }
             builder.provenance(&provenance_lines(graph, &unit_pages));
             outline.push_child(OutlineNode::new(
                 "Provenance".into(),
@@ -306,102 +353,28 @@ impl Renderer for PdfARenderer {
     }
 }
 
-/// One bookmark per source, pointing at the first page rendered from it. A source
-/// with `outline.title` is labelled with it, and one with `outline.folders`
-/// (newline-separated, outermost first) is nested under those folders, each folder
-/// pointing at the first page inside it.
-fn source_outline(graph: &DocumentGraph, unit_pages: &BTreeMap<Uuid, PageRange>) -> Outline {
-    let mut root = Folder::default();
-    for source in &graph.sources {
-        let first = graph
-            .units
-            .iter()
-            .filter(|u| u.source_id == source.id)
-            .filter_map(|u| unit_pages.get(&u.id))
-            .map(|r| r.first)
-            .min();
-        let Some(first) = first else { continue };
-        let title = source
-            .metadata
-            .get("outline.title")
-            .filter(|t| !t.trim().is_empty())
-            .cloned()
-            .unwrap_or_else(|| basename(&source.path));
-        let folders = source
-            .metadata
-            .get("outline.folders")
-            .map(|f| {
-                f.lines()
-                    .map(str::trim)
-                    .filter(|l| !l.is_empty())
-                    .collect::<Vec<_>>()
-            })
-            .unwrap_or_default();
-        let mut folder = &mut root;
-        for name in folders {
-            let at = match folder
-                .children
-                .iter()
-                .position(|c| matches!(c, OutlineEntry::Folder(n, _) if n == name))
-            {
-                Some(at) => at,
-                None => {
-                    folder
-                        .children
-                        .push(OutlineEntry::Folder(name.to_string(), Folder::default()));
-                    folder.children.len() - 1
-                }
-            };
-            let OutlineEntry::Folder(_, inner) = &mut folder.children[at] else {
-                unreachable!("position matched a folder")
-            };
-            folder = inner;
-        }
-        folder.children.push(OutlineEntry::Source(title, first));
-    }
-    let mut outline = Outline::new();
-    for entry in root.children {
-        if let Some(node) = entry.into_node() {
-            outline.push_child(node);
-        }
-    }
-    outline
-}
-
-#[derive(Default)]
-struct Folder {
-    children: Vec<OutlineEntry>,
-}
-
-enum OutlineEntry {
-    Source(String, usize),
-    Folder(String, Folder),
-}
-
-impl OutlineEntry {
-    fn first_page(&self) -> Option<usize> {
-        match self {
-            OutlineEntry::Source(_, first) => Some(*first),
-            OutlineEntry::Folder(_, f) => f.children.iter().filter_map(Self::first_page).min(),
-        }
-    }
-
-    fn into_node(self) -> Option<OutlineNode> {
-        let first = self.first_page()?;
+/// One bookmark per source, pointing at the first page rendered from it, nested
+/// under its `outline.folders`; each folder points at the first page inside it.
+fn source_outline(tree: Folder) -> Outline {
+    fn node(entry: Entry) -> Option<OutlineNode> {
+        let first = entry.first_page()?;
         let dest = XyzDestination::new(first - 1, Point::from_xy(0.0, 0.0));
-        match self {
-            OutlineEntry::Source(title, _) => Some(OutlineNode::new(title, dest)),
-            OutlineEntry::Folder(name, folder) => {
-                let mut node = OutlineNode::new(name, dest);
-                for child in folder.children {
-                    if let Some(c) = child.into_node() {
-                        node.push_child(c);
-                    }
+        match entry {
+            Entry::Source(title, _) => Some(OutlineNode::new(title, dest)),
+            Entry::Folder(name, folder) => {
+                let mut n = OutlineNode::new(name, dest);
+                for child in folder.children.into_iter().filter_map(node) {
+                    n.push_child(child);
                 }
-                Some(node)
+                Some(n)
             }
         }
     }
+    let mut outline = Outline::new();
+    for n in tree.children.into_iter().filter_map(node) {
+        outline.push_child(n);
+    }
+    outline
 }
 
 /// Horizontal scale that fits a word of `natural` width into an OCR box `box_w`
@@ -450,17 +423,34 @@ struct Builder<'a> {
     box_kinds: Vec<BoxKind>,
     pages: usize,
     tree: TagTree,
+    /// With a page header: the label of the pages being drawn.
+    header: Option<String>,
 }
 
-impl Builder<'_> {
+/// Height of the band added above a visual page for its header, so the header never
+/// covers the page's own content.
+const HEADER_BAND_PT: f32 = 18.0;
+const HEADER_FONT_PT: f32 = 8.0;
+/// Indent per table of contents level.
+const TOC_INDENT_PT: f32 = 12.0;
+
+impl<'a> Builder<'a> {
     fn visual_page(&mut self, section: &mut TagGroup, unit: &Unit, image: Image, dpi: f32) {
         let font = self.font;
         let (w_px, h_px) = image.size();
         let page_w_mm = w_px as f32 / dpi * 25.4;
         let page_h_mm = h_px as f32 / dpi * 25.4;
         let (w, h) = (page_w_mm * PT_PER_MM, page_h_mm * PT_PER_MM);
-        let mut page = new_page(&mut self.doc, w, h);
+        let band = if self.header.is_some() {
+            HEADER_BAND_PT
+        } else {
+            0.0
+        };
+        let header = self.header_of();
+        let mut page = new_page(&mut self.doc, w, h + band);
         let mut surface = page.surface();
+        header.draw(&mut surface, w, band * 0.7);
+        surface.push_transform(&Transform::from_translate(0.0, band));
         let figure_id = surface.start_tagged(ContentTag::Other);
         if let Some(size) = Size::from_wh(w, h) {
             surface.draw_image(image, size);
@@ -515,6 +505,7 @@ impl Builder<'_> {
                 .map(annotation_line),
         );
         let hidden = search_layer(&mut surface, font, &lines, page_w_mm, page_h_mm);
+        surface.pop();
         surface.finish();
         page.finish();
         self.pages += 1;
@@ -604,6 +595,15 @@ impl Builder<'_> {
         self.tree.push(section);
     }
 
+    /// The header for the next page.
+    fn header_of(&self) -> Header<'a> {
+        Header {
+            font: self.font,
+            label: self.header.clone(),
+            number: self.pages + 1,
+        }
+    }
+
     /// Draw one visible text page; returns one identifier slot per row and the
     /// identifiers of the hidden search rows.
     fn text_page(
@@ -612,12 +612,18 @@ impl Builder<'_> {
         hidden: &[String],
     ) -> (Vec<Option<Identifier>>, Vec<Identifier>) {
         let font = self.font;
+        let header = self.header_of();
         let mut page = new_page(
             &mut self.doc,
             TEXT_PAGE_W_MM * PT_PER_MM,
             TEXT_PAGE_H_MM * PT_PER_MM,
         );
         let mut surface = page.surface();
+        header.draw(
+            &mut surface,
+            TEXT_PAGE_W_MM * PT_PER_MM,
+            TEXT_MARGIN_MM * PT_PER_MM * 0.6,
+        );
         surface.set_fill(Some(visible_fill()));
         let left = TEXT_MARGIN_MM * PT_PER_MM;
         let top = TEXT_MARGIN_MM * PT_PER_MM;
@@ -715,6 +721,10 @@ fn search_layer(
         })
         .collect()
 }
+
+#[path = "pdfa_toc.rs"]
+mod toc;
+use toc::Header;
 
 #[cfg(test)]
 #[path = "pdfa_tests.rs"]
