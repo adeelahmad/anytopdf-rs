@@ -1,3 +1,5 @@
+mod progress;
+mod resume;
 mod stage;
 
 use crate::cli::ConvertArgs;
@@ -11,9 +13,9 @@ use anytopdf_builtin::{
     detect_providers_named, discover_inputs, register_builtins,
 };
 use anytopdf_core::{
-    Channel, Diagnostic, DocumentGraph, Pipeline, PipelineEvent, PipelineObserver, Profile,
-    Registry, RuntimePluginPolicy, Severity, Stage, register_runtime_plugins_with_policy,
-    strip_workspace_paths,
+    Channel, Checkpoint, Diagnostic, DiagnosticCode, DocumentGraph, Pipeline, PipelineEvent,
+    PipelineObserver, Profile, Registry, RuntimePluginPolicy, Severity, Stage,
+    register_runtime_plugins_with_policy, strip_workspace_paths,
 };
 use anytopdf_pdf::{PdfARenderer, SearchablePdfRenderer};
 use regex::Regex;
@@ -57,10 +59,17 @@ fn emit(sink: &mut Sink, event: Event) {
 struct EventObserver<'a> {
     sink: &'a mut Sink,
     profile: Profile,
+    progress: &'a mut progress::Progress,
+    space: Option<crate::diskspace::SpaceWatch>,
 }
 
 impl PipelineObserver for EventObserver<'_> {
+    fn should_stop(&mut self) -> Option<String> {
+        self.space.as_mut()?.check()
+    }
+
     fn on_event(&mut self, event: &PipelineEvent) {
+        self.progress.on_event(event);
         let profile = self.profile;
         let mapped = match event {
             PipelineEvent::StageStarted(stage) => Event::StageStarted {
@@ -151,11 +160,33 @@ pub(crate) fn convert(args: ConvertArgs, policy: &RuntimePluginPolicy) -> Result
     {
         redactor.add_parent_of(path);
     }
-    let result =
-        convert_inner(args, policy, &mut outcome, &mut redactor, &mut sink).map_err(|e| CliError {
-            class: e.class,
-            error: anyhow::anyhow!("{}", redactor.apply(&format!("{:#}", e.error))),
-        });
+    let mut checkpoint = resume::open(&args, policy);
+    let human = !args.quiet && !json && sink.is_none();
+    let result = convert_inner(
+        args,
+        policy,
+        &mut outcome,
+        &mut redactor,
+        &mut sink,
+        &mut checkpoint,
+    );
+    let keep = result.as_ref().err().is_some_and(resume::worth_keeping);
+    let result = result.map_err(|e| CliError {
+        class: e.class,
+        error: anyhow::anyhow!("{}", redactor.apply(&format!("{:#}", e.error))),
+    });
+    if let Some(cp) = checkpoint {
+        if keep && cp.records() > 0 {
+            if human {
+                eprintln!(
+                    "Progress is saved: run the same command again to continue where it stopped \
+                     (--no-resume starts over)."
+                );
+            }
+        } else {
+            let _ = cp.remove();
+        }
+    }
     let exit_code = result.as_ref().map_or_else(|e| e.class.code(), |_| 0);
     let status = match (&result, outcome.skipped.is_empty()) {
         (Err(_), _) => RunStatus::Failed,
@@ -211,6 +242,7 @@ fn convert_inner(
     outcome: &mut ConvertOutcome,
     redactor: &mut Redactor,
     sink: &mut Sink,
+    checkpoint: &mut Option<Checkpoint>,
 ) -> Result<(), CliError> {
     if policy.enabled {
         tag(
@@ -378,17 +410,55 @@ fn convert_inner(
         .then(|| crate::search::open_for_convert(args.index_db.as_deref()))
         .transpose()?;
 
+    let workspace_disk = checkpoint
+        .as_ref()
+        .map_or_else(std::env::temp_dir, |cp| cp.workspace().to_path_buf());
+    let space = (!args.no_space_check).then(|| {
+        let output_disk = args
+            .output_dir
+            .clone()
+            .or_else(|| {
+                single
+                    .as_ref()
+                    .and_then(|(p, _)| p.parent().map(Path::to_path_buf))
+            })
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or_else(|| PathBuf::from("."));
+        crate::diskspace::SpaceWatch::new(vec![
+            ("work folder", workspace_disk.clone()),
+            ("output", output_disk),
+        ])
+    });
+    if space.is_some() {
+        resume::check_space(&inputs, &workspace_disk)?;
+    }
+    let mut progress = progress::Progress::stderr(inputs.len(), !args.quiet && sink.is_none());
     let ocr_mode = opts.ocr.mode;
     let (registry, mut warnings) = registry(opts, policy);
     let pipeline = Pipeline::new(registry);
     let mut observer = EventObserver {
         sink,
         profile: args.profile,
+        progress: &mut progress,
+        space,
     };
     let mut run = tag(
         ExitClass::Input,
-        pipeline.ingest_observed(&inputs, args.quiet, &mut observer),
+        pipeline.ingest_checkpointed(&inputs, args.quiet, &mut observer, checkpoint.as_mut()),
     )?;
+    progress.clear();
+    if let Some(reused) = checkpoint.as_ref().map(Checkpoint::reused)
+        && (reused.imports > 0 || reused.units > 0)
+    {
+        run.warnings.push(Diagnostic::new(
+            DiagnosticCode::ResumeReused,
+            format!(
+                "continued an interrupted run: reused {} files and {} page steps already done \
+                 (--no-resume starts over)",
+                reused.imports, reused.units
+            ),
+        ));
+    }
     run.warnings.append(&mut warnings);
     run.warnings.extend(fetched.warnings.iter().cloned());
     let mut face_outcome = None;
@@ -535,6 +605,7 @@ fn convert_inner(
             stage: Stage::Render.as_str(),
         },
     );
+    progress.rendering(docs.iter().map(|(_, g)| g.units.len()).sum());
     for (i, (source_path, graph)) in docs.into_iter().enumerate() {
         run.graph = graph;
         let staged = run.context.workspace.join(format!("result-{i}.pdf"));
@@ -549,6 +620,7 @@ fn convert_inner(
         )?;
         staged_docs.push((source_path, doc));
     }
+    progress.clear();
     emit(
         sink,
         Event::StageFinished {

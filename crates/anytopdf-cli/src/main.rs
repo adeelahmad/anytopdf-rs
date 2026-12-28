@@ -6,6 +6,7 @@ mod cli;
 mod commands;
 mod config;
 mod convert;
+mod diskspace;
 mod environment;
 mod events;
 mod exit;

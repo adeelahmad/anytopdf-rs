@@ -844,6 +844,27 @@ Wayland session. macOS needs the Screen Recording permission for the terminal ap
 `--` go to `convert`; the recording is deleted unless `--keep-recording` is given,
 and the PDF defaults to `screen-<UTC time>.pdf`.
 
+### Large folders: progress, disk space and resuming
+
+On a terminal, `convert` draws a live progress line: files read, the analysis pass
+running (OCR, objects, ...) with pages done, the file being read, and an estimate
+of the time left. `--quiet`, `--events`, a non-terminal stderr or
+`ANYTOPDF_PROGRESS=0` turn it off.
+
+Every finished file and page step is saved as the run goes, in a run folder under
+the anytopdf data directory (`runs/`, or `--work-dir DIR`, for example on a bigger
+disk). If a run stops part way (crash, Ctrl-C, a full disk, a failed render or
+write), running the same command again reuses that work instead of redoing it and
+reports `resume.reused`; a changed input file is read again. Stops that need a
+different command (usage errors, `--strict`, `--fail-fast`) keep nothing. The run folder is deleted once
+the output is written, and folders left by runs nobody continued are removed after
+14 days. `--no-resume` starts over with a throwaway workspace.
+
+Before starting, `convert` estimates the room page images and output need and stops
+early if the disk clearly lacks it. While running, it stops cleanly once less than
+256 MB is left on the work-folder or output disk, keeping the finished work so the
+same command continues after space is freed. `--no-space-check` skips both checks.
+
 ### Progress events
 
 `anytopdf convert --events` writes one NDJSON object per line to stderr

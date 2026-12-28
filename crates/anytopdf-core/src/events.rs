@@ -54,7 +54,19 @@ pub enum PipelineEvent {
 
 pub trait PipelineObserver {
     fn on_event(&mut self, event: &PipelineEvent);
+
+    /// Asked before each input and each unit enrichment; a reason stops the
+    /// run there with [`PipelineStopped`] (work already checkpointed is kept).
+    fn should_stop(&mut self) -> Option<String> {
+        None
+    }
 }
+
+/// The observer asked the pipeline to stop, for example because the disk is
+/// nearly full.
+#[derive(Debug, thiserror::Error)]
+#[error("{0}")]
+pub struct PipelineStopped(pub String);
 
 #[cfg(test)]
 mod tests {
