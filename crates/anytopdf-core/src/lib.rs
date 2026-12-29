@@ -1,3 +1,4 @@
+mod checkpoint;
 mod diagnostics;
 mod events;
 mod external;
@@ -15,6 +16,7 @@ mod registry;
 mod sandbox;
 pub mod schema;
 
+pub use checkpoint::*;
 pub use diagnostics::*;
 pub use events::*;
 pub use external::*;

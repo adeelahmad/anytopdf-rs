@@ -542,6 +542,24 @@ pub(crate) struct ConvertArgs {
 
     #[command(flatten)]
     pub(crate) url: UrlArgs,
+
+    /// Start over instead of continuing an interrupted run of the same command.
+    ///
+    /// By default every finished file and page is saved as the run goes, so running
+    /// the same command again after a crash, Ctrl-C or a full disk picks up where it
+    /// stopped. The saved work is deleted once the output is written.
+    #[arg(long)]
+    pub(crate) no_resume: bool,
+
+    /// Folder for page images and saved progress [default: `runs` in the anytopdf
+    /// data directory]. Point it at a bigger disk for very large conversions.
+    #[arg(long, value_name = "DIR")]
+    pub(crate) work_dir: Option<PathBuf>,
+
+    /// Skip the free-disk-space check before the run and the stop when a disk
+    /// gets nearly full.
+    #[arg(long)]
+    pub(crate) no_space_check: bool,
 }
 
 #[derive(Debug, Subcommand)]

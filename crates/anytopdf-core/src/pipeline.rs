@@ -1,7 +1,7 @@
 use crate::{
-    Diagnostic, DiagnosticCode, DocumentGraph, GraphPhase, ImportOutcome, JobContext,
-    MEMBER_TYPE_KEY, MemberImporter, PipelineEvent, PipelineObserver, ProvidersExhausted, Registry,
-    SourceRecord, Stage,
+    Checkpoint, Diagnostic, DiagnosticCode, DocumentGraph, GraphPhase, ImportOutcome, JobContext,
+    MEMBER_TYPE_KEY, MemberImporter, PipelineEvent, PipelineObserver, PipelineStopped,
+    ProvidersExhausted, Registry, SourceRecord, Stage,
 };
 use anyhow::{Context, Result};
 use std::cell::Cell;
@@ -98,7 +98,9 @@ impl MemberImporter for RegistryMembers<'_> {
 pub struct PipelineRun {
     pub graph: DocumentGraph,
     pub warnings: Vec<Diagnostic>,
-    _workspace_guard: TempDir,
+    /// Deletes a temporary workspace on drop; `None` when the workspace lives in
+    /// a [`Checkpoint`] run folder.
+    _workspace_guard: Option<TempDir>,
     pub context: JobContext,
 }
 
@@ -121,17 +123,40 @@ impl Pipeline {
         quiet: bool,
         observer: &mut dyn PipelineObserver,
     ) -> Result<PipelineRun> {
-        let workspace = tempfile::Builder::new()
-            .prefix("anytopdf-")
-            .tempdir()
-            .context("create job workspace")?;
+        self.ingest_checkpointed(paths, quiet, observer, None)
+    }
+
+    /// Like [`Pipeline::ingest_observed`], but with a `checkpoint` the workspace
+    /// lives in its run folder, and every finished import and unit enrichment is
+    /// recorded there and reused by a later run instead of being redone.
+    pub fn ingest_checkpointed(
+        &self,
+        paths: &[PathBuf],
+        quiet: bool,
+        observer: &mut dyn PipelineObserver,
+        mut checkpoint: Option<&mut Checkpoint>,
+    ) -> Result<PipelineRun> {
+        let (guard, workspace) = match checkpoint.as_deref() {
+            Some(cp) => (None, cp.workspace().to_path_buf()),
+            None => {
+                let dir = tempfile::Builder::new()
+                    .prefix("anytopdf-")
+                    .tempdir()
+                    .context("create job workspace")?;
+                let path = dir.path().to_path_buf();
+                (Some(dir), path)
+            }
+        };
 
         let ctx = JobContext {
-            workspace: workspace
-                .path()
-                .canonicalize()
-                .context("resolve job workspace")?,
+            workspace: workspace.canonicalize().context("resolve job workspace")?,
             quiet,
+        };
+        let stop = |observer: &mut dyn PipelineObserver| -> Result<()> {
+            match observer.should_stop() {
+                Some(reason) => Err(PipelineStopped(reason).into()),
+                None => Ok(()),
+            }
         };
 
         let mut graph = DocumentGraph::default();
@@ -139,6 +164,7 @@ impl Pipeline {
 
         observer.on_event(&PipelineEvent::StageStarted(Stage::Import));
         for (index, path) in paths.iter().enumerate() {
+            stop(observer)?;
             observer.on_event(&PipelineEvent::SourceStarted {
                 index,
                 path: path.clone(),
@@ -171,6 +197,23 @@ impl Pipeline {
                     continue;
                 }
             };
+            let key = checkpoint
+                .as_ref()
+                .and_then(|_| Checkpoint::import_key(&canonical));
+            if let (Some(cp), Some(key)) = (checkpoint.as_deref_mut(), key.as_deref())
+                && let Some(cached) = cp.take_import(key)
+                && !graph.sources.iter().any(|s| s.id == cached.source.id)
+            {
+                warnings.extend(cached.warnings.iter().map(|s| Diagnostic::from_wire(s)));
+                observer.on_event(&PipelineEvent::SourceImported {
+                    index,
+                    path: path.clone(),
+                    units: cached.units.len(),
+                });
+                graph.sources.push(cached.source);
+                graph.units.extend(cached.units);
+                continue;
+            }
             let mut source = SourceRecord::new(canonical);
             if let Some(kind) = infer::get_from_path(path).ok().flatten() {
                 source.detected_type = Some(kind.mime_type().to_string());
@@ -249,6 +292,15 @@ impl Pipeline {
                         continue;
                     }
                     warnings.extend(outcome.warnings.iter().map(|s| Diagnostic::from_wire(s)));
+                    if let (Some(cp), Some(key)) = (checkpoint.as_deref_mut(), key.as_deref()) {
+                        cp.save_import(
+                            key,
+                            &importer.descriptor().name,
+                            &outcome.source,
+                            &outcome.units,
+                            &outcome.warnings,
+                        )?;
+                    }
                     observer.on_event(&PipelineEvent::SourceImported {
                         index,
                         path: path.clone(),
@@ -285,6 +337,7 @@ impl Pipeline {
             let snapshot = graph.clone();
             for (unit_index, unit) in graph.units.iter_mut().enumerate() {
                 if enricher.supports(&snapshot, unit) {
+                    stop(observer)?;
                     let source_index = snapshot
                         .sources
                         .iter()
@@ -297,6 +350,21 @@ impl Pipeline {
                         enricher: name.clone(),
                     });
                     let original = unit.clone();
+                    let key = checkpoint
+                        .as_ref()
+                        .map(|_| Checkpoint::unit_key(&name, unit));
+                    if let (Some(cp), Some(key)) = (checkpoint.as_deref_mut(), key.as_deref())
+                        && let Some((cached, w)) = cp.take_unit(key, unit)
+                    {
+                        *unit = cached;
+                        warnings.extend(w.iter().map(|s| Diagnostic::from_wire(s)));
+                        observer.on_event(&PipelineEvent::UnitFinished {
+                            unit: unit_index,
+                            source: source_index,
+                            enricher: name,
+                        });
+                        continue;
+                    }
                     match crate::catch_panic(|| enricher.enrich_unit(&ctx, &snapshot, unit))
                         .and_then(|warnings| {
                             anyhow::ensure!(
@@ -315,7 +383,14 @@ impl Pipeline {
                             .validate()?;
                             Ok(warnings)
                         }) {
-                        Ok(w) => warnings.extend(w.iter().map(|s| Diagnostic::from_wire(s))),
+                        Ok(w) => {
+                            if let (Some(cp), Some(key)) =
+                                (checkpoint.as_deref_mut(), key.as_deref())
+                            {
+                                cp.save_unit(key, unit, &w)?;
+                            }
+                            warnings.extend(w.iter().map(|s| Diagnostic::from_wire(s)))
+                        }
                         Err(e) => {
                             *unit = original;
                             let mut d = Diagnostic::new(
@@ -354,7 +429,7 @@ impl Pipeline {
         Ok(PipelineRun {
             graph,
             warnings,
-            _workspace_guard: workspace,
+            _workspace_guard: guard,
             context: ctx,
         })
     }
@@ -917,5 +992,175 @@ mod tests {
             "{:?}",
             run.warnings
         );
+    }
+
+    /// Counts the imports and unit enrichments that really ran.
+    struct Counted {
+        imports: Arc<std::sync::atomic::AtomicUsize>,
+        units: Arc<std::sync::atomic::AtomicUsize>,
+    }
+    impl Plugin for Counted {
+        fn descriptor(&self) -> PluginDescriptor {
+            PluginDescriptor {
+                name: "counted".into(),
+                ..TextImport.descriptor()
+            }
+        }
+    }
+    impl Importer for Counted {
+        fn probe(&self, _: &SourceRecord) -> ProbeScore {
+            ProbeScore::CERTAIN
+        }
+        fn import(&self, ctx: &JobContext, source: SourceRecord) -> Result<ImportOutcome> {
+            self.imports
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let page = ctx.workspace.join(format!("page-{}.png", source.id));
+            std::fs::write(&page, b"png")?;
+            let mut unit = Unit::text(source.id, std::fs::read_to_string(&source.path)?);
+            unit.metadata
+                .insert("page".into(), page.display().to_string());
+            Ok(ImportOutcome {
+                units: vec![unit],
+                source,
+                warnings: vec![],
+            })
+        }
+    }
+    impl UnitEnricher for Counted {
+        fn supports(&self, _: &DocumentGraph, _: &Unit) -> bool {
+            true
+        }
+        fn enrich_unit(
+            &self,
+            _: &JobContext,
+            _: &DocumentGraph,
+            unit: &mut Unit,
+        ) -> Result<Vec<String>> {
+            self.units.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let text = unit.visible_text.clone().unwrap_or_default();
+            unit.visible_text = Some(format!("{text}+ocr"));
+            Ok(vec![])
+        }
+    }
+
+    /// Asks the pipeline to stop once `after` inputs have started.
+    struct StopAfter {
+        after: usize,
+        started: usize,
+    }
+    impl PipelineObserver for StopAfter {
+        fn on_event(&mut self, event: &PipelineEvent) {
+            if matches!(event, PipelineEvent::SourceStarted { .. }) {
+                self.started += 1;
+            }
+        }
+        fn should_stop(&mut self) -> Option<String> {
+            (self.started >= self.after).then(|| "disk almost full".into())
+        }
+    }
+
+    #[test]
+    fn a_stopped_run_resumes_from_its_checkpoint_without_redoing_work() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let dir = tempfile::tempdir().unwrap();
+        let inputs: Vec<PathBuf> = (0..3)
+            .map(|i| {
+                let path = dir.path().join(format!("{i}.txt"));
+                std::fs::write(&path, format!("doc{i}")).unwrap();
+                path
+            })
+            .collect();
+        let imports = Arc::new(AtomicUsize::new(0));
+        let units = Arc::new(AtomicUsize::new(0));
+        let pipeline = || {
+            let counted = Arc::new(Counted {
+                imports: imports.clone(),
+                units: units.clone(),
+            });
+            let mut registry = Registry::default();
+            registry.register_importer(counted.clone());
+            registry.register_unit_enricher(counted);
+            Pipeline::new(registry)
+        };
+        let run_dir = dir.path().join("run");
+
+        // First run stops before the third input; nothing is enriched yet.
+        let mut cp = Checkpoint::open(&run_dir).unwrap();
+        let err = pipeline()
+            .ingest_checkpointed(
+                &inputs,
+                true,
+                &mut StopAfter {
+                    after: 2,
+                    started: 0,
+                },
+                Some(&mut cp),
+            )
+            .err()
+            .unwrap();
+        assert!(err.is::<PipelineStopped>(), "{err:#}");
+        assert_eq!(imports.load(Ordering::SeqCst), 2);
+        drop(cp);
+
+        // The rerun imports only the third input, then enriches all three.
+        let mut cp = Checkpoint::open(&run_dir).unwrap();
+        let run = pipeline()
+            .ingest_checkpointed(
+                &inputs,
+                true,
+                &mut StopAfter {
+                    after: 9,
+                    started: 0,
+                },
+                Some(&mut cp),
+            )
+            .unwrap();
+        assert_eq!(imports.load(Ordering::SeqCst), 3);
+        assert_eq!(units.load(Ordering::SeqCst), 3);
+        assert_eq!(cp.reused().imports, 2);
+        assert!(run.context.workspace.starts_with(cp.dir()));
+        let texts: Vec<_> = run
+            .graph
+            .units
+            .iter()
+            .map(|u| u.visible_text.clone().unwrap())
+            .collect();
+        assert_eq!(texts, ["doc0+ocr", "doc1+ocr", "doc2+ocr"]);
+        let first = run.graph.clone();
+        drop(run);
+        drop(cp);
+
+        // A third run redoes nothing and yields the same graph.
+        let mut cp = Checkpoint::open(&run_dir).unwrap();
+        let run = pipeline()
+            .ingest_checkpointed(
+                &inputs,
+                true,
+                &mut StopAfter {
+                    after: 9,
+                    started: 0,
+                },
+                Some(&mut cp),
+            )
+            .unwrap();
+        assert_eq!(imports.load(Ordering::SeqCst), 3);
+        assert_eq!(units.load(Ordering::SeqCst), 3);
+        assert_eq!(
+            cp.reused(),
+            ResumeStats {
+                imports: 3,
+                units: 3
+            }
+        );
+        assert_eq!(
+            serde_json::to_value(&run.graph).unwrap(),
+            serde_json::to_value(&first).unwrap()
+        );
+        // The checkpoint workspace survives the run; only remove() deletes it.
+        let workspace = run.context.workspace.clone();
+        drop(run);
+        assert!(workspace.is_dir());
+        cp.remove().unwrap();
+        assert!(!run_dir.exists());
     }
 }

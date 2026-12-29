@@ -20,6 +20,13 @@
   instead of being dropped.
 - CSV and TSV files are imported as one record chunk per row, and Apple Mail `.emlx`
   messages as email.
+- `convert` draws a live progress line on a terminal (files read, analysis pass,
+  current file, time left), checks free disk space before starting and stops
+  cleanly before a disk fills. Every finished file and page step is saved in a run
+  folder (`<data dir>/runs`, or `--work-dir`), so rerunning the same command after
+  a crash, Ctrl-C or full disk continues instead of starting over (`resume.reused`
+  notice); the folder is deleted on success. `--no-resume` and `--no-space-check`
+  turn these off.
 
 ## 0.5.0
 
