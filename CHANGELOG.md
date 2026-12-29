@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.6.0
+
+Big folders: sorted, bookmarked, resumable and split into volumes.
 
 ### Behaviour changes
 
@@ -34,6 +36,20 @@
   a crash, Ctrl-C or full disk continues instead of starting over (`resume.reused`
   notice); the folder is deleted on success. `--no-resume` and `--no-space-check`
   turn these off.
+
+### Commit history
+
+#### Features
+
+- convert: sort, sections, TOC, page headers and per-folder PDFs for folders (#72) (f8028f4c)
+- builtin: render Markdown as formatted pages (#74) (1912d875)
+- convert: progress bar, disk-space guard and resumable runs (#73) (6a61390c)
+- convert: opt-in --volume-pages and on-disk staging for bounded memory (#77) (29c22750)
+
+#### Fixes
+
+- builtin: drop the bullet beside Markdown task-list checkboxes (#75) (97e6808d)
+- cli: report repeated notices once and hide info notices under --quiet (#76) (2a9b2cf2)
 
 ## 0.5.0
 
