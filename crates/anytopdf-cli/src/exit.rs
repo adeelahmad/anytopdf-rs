@@ -78,6 +78,8 @@ pub fn fail(class: ExitClass, message: impl std::fmt::Display) -> CliError {
 pub struct Redactor {
     enabled: bool,
     dirs: Vec<String>,
+    /// `--quiet`: informational notices are not printed.
+    hide_info: bool,
 }
 
 impl Redactor {
@@ -85,7 +87,17 @@ impl Redactor {
         Redactor {
             enabled,
             dirs: Vec::new(),
+            hide_info: false,
         }
+    }
+
+    /// Stops informational notices from being printed (`--quiet`).
+    pub fn hide_info(&mut self) {
+        self.hide_info = true;
+    }
+
+    pub fn hides(&self, severity: anytopdf_core::Severity) -> bool {
+        self.hide_info && severity == anytopdf_core::Severity::Info
     }
 
     /// Register the directory containing `path`, as typed, absolute and canonical.

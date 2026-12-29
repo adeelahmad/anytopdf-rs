@@ -515,7 +515,8 @@ pub(crate) struct ConvertArgs {
     )]
     pub(crate) draw_boxes: Option<String>,
 
-    /// Suppress progress and diagnostic output on stderr.
+    /// Suppress progress and informational notices on stderr; warnings and errors
+    /// still print.
     #[arg(short, long)]
     pub(crate) quiet: bool,
 
