@@ -243,6 +243,13 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("--verify-tag", publish)
         self.assertIn("workflow_dispatch:", self.release)
 
+    def test_no_retired_runner_labels(self):
+        # GitHub rejects retired images before any step runs ("configuration not supported").
+        for name, source in (("ci", self.ci), ("release", self.release)):
+            for label in re.findall(r"runs-on:\s*([\w.-]+)", source):
+                self.assertNotIn(label, {"macos-12", "macos-13", "macos-14", "ubuntu-20.04", "windows-2019"},
+                                 f"{name}.yml uses retired runner {label}")
+
     def test_publish_rejects_missing_extra_or_corrupt_archives(self):
         publish = job_source(self.release, "publish")
         validation = [step for step in step_sources(publish)
