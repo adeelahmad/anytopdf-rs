@@ -55,6 +55,21 @@ fn extension(source: &SourceRecord) -> String {
         .to_ascii_lowercase()
 }
 
+/// The RFC 5322 message inside an Apple Mail `.emlx` file: a first line with the
+/// message's length in bytes, the message, then an XML property list.
+fn emlx_message(raw: &[u8]) -> Result<&[u8]> {
+    let newline = raw
+        .iter()
+        .position(|&b| b == b'\n')
+        .context("emlx file has no length line")?;
+    let length: usize = std::str::from_utf8(&raw[..newline])
+        .ok()
+        .and_then(|l| l.trim().parse().ok())
+        .context("emlx file does not start with the message length")?;
+    let body = &raw[newline + 1..];
+    Ok(&body[..length.min(body.len())])
+}
+
 fn email_unit(source_id: Uuid, email: &Email) -> Unit {
     let mut unit = Unit::text(source_id, email.to_text());
     let meta = [
@@ -77,7 +92,7 @@ impl Plugin for EmailImporter {
             name: "email".into(),
             version: env!("CARGO_PKG_VERSION").into(),
             kind: "importer".into(),
-            extensions: vec!["eml".into(), "mbox".into()],
+            extensions: vec!["eml".into(), "emlx".into(), "mbox".into()],
             mime_types: vec!["message/rfc822".into(), "application/mbox".into()],
             priority: 50,
         }
@@ -109,8 +124,11 @@ impl Importer for EmailImporter {
         mut source: SourceRecord,
         members: &dyn MemberImporter,
     ) -> Result<ImportOutcome> {
-        let raw =
+        let mut raw =
             fs::read(&source.path).with_context(|| format!("read {}", source.path.display()))?;
+        if extension(&source) == "emlx" {
+            raw = emlx_message(&raw)?.to_vec();
+        }
         let name = anytopdf_core::basename(&source.path);
         let mut warnings = Vec::new();
         let messages: Vec<(String, Email)> = if extension(&source) == "mbox" || is_mbox(&raw) {
@@ -317,6 +335,27 @@ Content-Disposition: attachment; filename=\"bus.png\"\r\n\r\n{encoded}\r\n--x--\
         let outcome = EmailImporter.import(&ctx, source).unwrap();
         assert_eq!(outcome.units.len(), 1);
         assert_eq!(outcome.warnings.len(), 2, "{:?}", outcome.warnings);
+    }
+
+    #[test]
+    fn emlx_reads_the_message_between_length_line_and_plist() {
+        let dir = tempfile::tempdir().unwrap();
+        let message = b"From: a@example.com\r\nSubject: Apple Mail note\r\nDate: Mon, 1 Jan 2024 10:00:00 +0000\r\n\r\nHello from emlx\r\n";
+        let mut bytes = format!("{}\n", message.len()).into_bytes();
+        bytes.extend_from_slice(message);
+        bytes.extend_from_slice(b"<?xml version=\"1.0\"?>\n<plist><dict><key>flags</key><integer>1</integer></dict></plist>\n");
+        let source = write(dir.path(), "12345.emlx", &bytes);
+        assert_eq!(EmailImporter.probe(&source), ProbeScore::EXTENSION);
+        let ctx = JobContext {
+            workspace: dir.path().into(),
+            quiet: true,
+        };
+        let outcome = EmailImporter.import(&ctx, source).unwrap();
+        let text = outcome.units[0].visible_text.as_deref().unwrap();
+        assert!(text.contains("Hello from emlx"), "{text}");
+        assert!(!text.contains("plist"), "{text}");
+        assert_eq!(outcome.source.metadata["email.subject"], "Apple Mail note");
+        assert!(emlx_message(b"not a length\nx").is_err());
     }
 
     #[test]

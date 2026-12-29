@@ -1,6 +1,10 @@
+mod observer;
+mod order;
 mod progress;
 mod resume;
 mod stage;
+
+pub(crate) use order::SortKey;
 
 use crate::cli::ConvertArgs;
 use crate::events::{Event, EventWriter, RunStatus};
@@ -13,13 +17,14 @@ use anytopdf_builtin::{
     detect_providers_named, discover_inputs, register_builtins,
 };
 use anytopdf_core::{
-    Channel, Checkpoint, Diagnostic, DiagnosticCode, DocumentGraph, Pipeline, PipelineEvent,
-    PipelineObserver, Profile, Registry, RuntimePluginPolicy, Severity, Stage,
-    register_runtime_plugins_with_policy, strip_workspace_paths,
+    Channel, Checkpoint, Diagnostic, DocumentGraph, Pipeline, Profile, Registry,
+    RuntimePluginPolicy, Severity, Stage, register_runtime_plugins_with_policy,
+    strip_workspace_paths,
 };
 use anytopdf_pdf::{PdfARenderer, SearchablePdfRenderer};
+use observer::EventObserver;
 use regex::Regex;
-use stage::stage_document;
+use stage::stage_isolating;
 use std::{
     io::Stderr,
     path::{Path, PathBuf},
@@ -53,65 +58,6 @@ fn emit(sink: &mut Sink, event: Event) {
         && !writer.is_broken()
     {
         writer.emit(&event);
-    }
-}
-
-struct EventObserver<'a> {
-    sink: &'a mut Sink,
-    profile: Profile,
-    progress: &'a mut progress::Progress,
-    space: Option<crate::diskspace::SpaceWatch>,
-}
-
-impl PipelineObserver for EventObserver<'_> {
-    fn should_stop(&mut self) -> Option<String> {
-        self.space.as_mut()?.check()
-    }
-
-    fn on_event(&mut self, event: &PipelineEvent) {
-        self.progress.on_event(event);
-        let profile = self.profile;
-        let mapped = match event {
-            PipelineEvent::StageStarted(stage) => Event::StageStarted {
-                stage: Stage::as_str(*stage),
-            },
-            PipelineEvent::StageFinished(stage) => Event::StageFinished {
-                stage: Stage::as_str(*stage),
-            },
-            PipelineEvent::SourceStarted { index, path } => Event::SourceStarted {
-                index: *index,
-                input: shown(profile, path),
-            },
-            PipelineEvent::SourceImported { index, path, units } => Event::SourceImported {
-                index: *index,
-                input: shown(profile, path),
-                units: *units,
-            },
-            PipelineEvent::SourceSkipped { index, path, code } => Event::SourceSkipped {
-                index: *index,
-                input: shown(profile, path),
-                code: code.as_str().to_string(),
-            },
-            PipelineEvent::UnitStarted {
-                unit,
-                source,
-                enricher,
-            } => Event::UnitStarted {
-                unit: *unit,
-                source: *source,
-                enricher: enricher.clone(),
-            },
-            PipelineEvent::UnitFinished {
-                unit,
-                source,
-                enricher,
-            } => Event::UnitFinished {
-                unit: *unit,
-                source: *source,
-                enricher: enricher.clone(),
-            },
-        };
-        emit(self.sink, mapped);
     }
 }
 
@@ -339,6 +285,7 @@ fn convert_inner(
             &DiscoveryOptions {
                 include_hidden: args.include_hidden,
                 filter,
+                max_depth: args.max_depth.map(|d| d as usize),
             },
         ),
     )?;
@@ -356,8 +303,7 @@ fn convert_inner(
         .iter()
         .map(|p| p.canonicalize().unwrap_or_else(|_| p.clone()))
         .collect();
-    let mut inputs = inputs;
-    inputs.sort_by_key(|i| roots.iter().position(|r| i.starts_with(r)));
+    let inputs = order::order_inputs(inputs, &roots, args.sort, args.sort_reverse);
 
     if inputs.is_empty() {
         return Err(fail(ExitClass::Input, "no input files matched"));
@@ -370,7 +316,11 @@ fn convert_inner(
             .map(|p| p.canonicalize())
             .collect::<std::io::Result<Vec<_>>>()?,
     );
-    let single = if args.output_dir.is_some() {
+    let split_dir = args
+        .output_dir
+        .clone()
+        .or_else(|| args.split_top_dirs.then(|| PathBuf::from(".")));
+    let single = if split_dir.is_some() {
         None
     } else {
         let out_path = match args.output.clone() {
@@ -447,18 +397,8 @@ fn convert_inner(
         pipeline.ingest_checkpointed(&inputs, args.quiet, &mut observer, checkpoint.as_mut()),
     )?;
     progress.clear();
-    if let Some(reused) = checkpoint.as_ref().map(Checkpoint::reused)
-        && (reused.imports > 0 || reused.units > 0)
-    {
-        run.warnings.push(Diagnostic::new(
-            DiagnosticCode::ResumeReused,
-            format!(
-                "continued an interrupted run: reused {} files and {} page steps already done \
-                 (--no-resume starts over)",
-                reused.imports, reused.units
-            ),
-        ));
-    }
+    run.warnings
+        .extend(checkpoint.as_ref().and_then(resume::reused_notice));
     run.warnings.append(&mut warnings);
     run.warnings.extend(fetched.warnings.iter().cloned());
     let mut face_outcome = None;
@@ -533,6 +473,7 @@ fn convert_inner(
         ));
     }
 
+    order::label_folders(&mut run.graph, &roots, args.split_top_dirs);
     let metadata = &mut run.graph.metadata;
     metadata.insert("anytopdf.profile".into(), args.profile.as_str().into());
     metadata.insert("anytopdf.created".into(), created.to_string());
@@ -541,6 +482,12 @@ fn convert_inner(
     }
     if let Some(kinds) = &args.draw_boxes {
         metadata.insert(anytopdf_pdf::DRAW_BOXES_KEY.into(), kinds.clone());
+    }
+    if args.toc {
+        metadata.insert(anytopdf_pdf::TOC_KEY.into(), "on".into());
+    }
+    if args.page_header {
+        metadata.insert(anytopdf_pdf::PAGE_HEADER_KEY.into(), "on".into());
     }
     let used = fetched.used_providers();
     let names: Vec<&'static str> = PROVIDER_NAMES
@@ -572,22 +519,44 @@ fn convert_inner(
 
     let source_paths: Vec<PathBuf> = run.graph.sources.iter().map(|s| s.path.clone()).collect();
     let whole = document;
-    let mut docs: Vec<(Option<PathBuf>, DocumentGraph)> = Vec::new();
-    if args.output_dir.is_some() {
-        for (source, path) in whole.sources.iter().zip(&source_paths) {
+    // One document per output: the whole graph, one per source (--output-dir), or one
+    // per top-level folder (--split-top-dirs), named by the second field.
+    let mut docs: Vec<(Option<String>, DocumentGraph)> = Vec::new();
+    if split_dir.is_some() {
+        let mut groups: Vec<(String, Vec<usize>)> = Vec::new();
+        for (i, path) in source_paths.iter().enumerate() {
+            let name = if args.split_top_dirs {
+                let canonical = path.canonicalize().unwrap_or_else(|_| path.clone());
+                order::top_dir_group(&canonical, &roots)
+            } else {
+                path.file_stem()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .into_owned()
+            };
+            match groups
+                .iter_mut()
+                .find(|(n, _)| args.split_top_dirs && *n == name)
+            {
+                Some((_, members)) => members.push(i),
+                None => groups.push((name, vec![i])),
+            }
+        }
+        for (name, members) in groups {
+            let sources: Vec<_> = members.iter().map(|&i| whole.sources[i].clone()).collect();
             let units: Vec<_> = whole
                 .units
                 .iter()
-                .filter(|u| u.source_id == source.id)
+                .filter(|u| sources.iter().any(|s| s.id == u.source_id))
                 .cloned()
                 .collect();
             if units.is_empty() {
                 continue;
             }
             docs.push((
-                Some(path.clone()),
+                Some(name),
                 DocumentGraph {
-                    sources: vec![source.clone()],
+                    sources,
                     units,
                     metadata: whole.metadata.clone(),
                 },
@@ -606,21 +575,62 @@ fn convert_inner(
         },
     );
     progress.rendering(docs.iter().map(|(_, g)| g.units.len()).sum());
+    let several = docs.len() > 1;
+    let mut render_skips = Vec::new();
     for (i, (source_path, graph)) in docs.into_iter().enumerate() {
         run.graph = graph;
         let staged = run.context.workspace.join(format!("result-{i}.pdf"));
-        let doc = stage_document(
+        let staged_doc = stage_isolating(
             &pipeline,
-            &run,
+            &mut run,
             (&args.renderer, args.strict, index.is_some()),
             &staged,
             redactor,
             sink,
             args.profile,
-        )?;
-        staged_docs.push((source_path, doc));
+        );
+        match staged_doc {
+            Ok((doc, skips)) => {
+                render_skips.extend(skips);
+                staged_docs.push((source_path, doc));
+            }
+            // With one PDF per input or folder, a PDF that cannot be rendered is
+            // skipped like a failing input; the others are still written.
+            Err(e) if several && e.class == ExitClass::Render && !args.fail_fast => {
+                for source in &run.graph.sources {
+                    let d = Diagnostic::for_input(
+                        anytopdf_core::DiagnosticCode::RenderFailed,
+                        &source.path,
+                        format!(
+                            "rendering {} failed, left out: {:#}",
+                            source.path.display(),
+                            e.error
+                        ),
+                    );
+                    report_diagnostic(sink, &d, redactor, args.profile);
+                    render_skips.push(d);
+                }
+            }
+            Err(e) => return Err(e),
+        }
     }
     progress.clear();
+    if !render_skips.is_empty() && args.fail_fast {
+        return Err(fail(
+            ExitClass::FailFast,
+            "--fail-fast stopped on a source that could not be rendered",
+        ));
+    }
+    if staged_docs.is_empty() {
+        return Err(fail(ExitClass::Render, "no output could be rendered"));
+    }
+    outcome.skipped.extend(render_skips.iter().map(|d| {
+        serde_json::json!({
+            "input": d.input.as_deref().map_or_else(String::new, shown),
+            "code": d.code.as_str(),
+            "message": redactor.apply(&d.message),
+        })
+    }));
     emit(
         sink,
         Event::StageFinished {
@@ -629,16 +639,12 @@ fn convert_inner(
     );
 
     let mut published = Vec::new();
-    if let Some(dir) = &args.output_dir {
+    if let Some(dir) = &split_dir {
         let dir = std::path::absolute(dir)?;
         let mut taken = protected.clone();
         taken.extend(dump_dest.clone());
-        for (source_path, _) in &staged_docs {
-            let stem = source_path.as_deref().and_then(Path::file_stem);
-            let base = dir.join(format!(
-                "{}.pdf",
-                stem.unwrap_or_default().to_string_lossy()
-            ));
+        for (name, _) in &staged_docs {
+            let base = dir.join(format!("{}.pdf", name.as_deref().unwrap_or_default()));
             let path = naming::next_free(&base, &taken, !args.overwrite)?;
             taken.push(naming::resolve(&path)?);
             published.push(path);

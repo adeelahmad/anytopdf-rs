@@ -71,7 +71,7 @@ feature at a time:
 
 | | |
 | --- | --- |
-| **Reads almost anything** | Photos (JPEG, PNG, TIFF, HEIC/AVIF, camera RAW) with phone-photo page flattening, scanned and digital PDFs, video, audio, SRT/VTT captions, text and Markdown, JSON and JSON Lines, HTML, web pages and YouTube links, browser bookmarks, `.eml`/`.mbox` email with attachments, WhatsApp/Telegram/Slack/iMessage chat exports, Word/Excel/PowerPoint/OpenDocument, zip and tar archives, screen recordings and print jobs |
+| **Reads almost anything** | Photos (JPEG, PNG, TIFF, HEIC/AVIF, camera RAW) with phone-photo page flattening, scanned and digital PDFs, video, audio, SRT/VTT captions, text and Markdown, JSON, JSON Lines, CSV and TSV, HTML, web pages and YouTube links, browser bookmarks, `.eml`/`.emlx`/`.mbox` email with attachments, WhatsApp/Telegram/Slack/iMessage chat exports, Word/Excel/PowerPoint/OpenDocument, zip and tar archives, screen recordings and print jobs |
 | **Reads, hears and sees** | OCR through Apple Vision, docTR or Tesseract, word-aligned under the image; Whisper speech to text; CLIP scene tags so "beach" finds beach photos; YOLO objects; face presence and opt-in matching against your own local face index; laughter, applause and sirens; dominant colours, places, dates, links, sentiment and tone. Nothing estimates age, gender or emotion |
 | **Search and ask across everything** | `anytopdf search` queries a local SQLite index of every converted PDF, filtered by kind or person; `anytopdf ask` returns ranked passages citing file, page and time, and writes a cited answer with any local OpenAI-compatible LLM |
 | **Writes a real archive file** | Tagged PDF/A-3a with bookmarks, Arabic/Hebrew/CJK shaping, byte-reproducible output, and a provenance page |
@@ -594,12 +594,13 @@ Importers:
 - audio container placeholder units
 - text / Markdown
 - JSON and JSON Lines (`.json`, `.jsonl`, `.ndjson`, or sniffed): one searchable chunk per record with its key paths, API envelopes such as `{"data": [...]}` split into records, other documents as an indented outline
+- CSV and TSV (`.csv`, `.tsv`; comma, semicolon or tab sniffed from the first line): the first row names the columns and every later row becomes one searchable chunk of `column: value` lines
 - HTML pages (readable text, title and image alt text; no network fetches). With
   `--html-render` (`[html] render = true`) headless Chrome, Chromium or Edge prints the
   page offline (no remote images, fonts or scripts) and each printed page becomes an
   image page with the page's own text as its searchable layer; without a browser or
   Poppler `pdftoppm` the file falls back to readable text with a warning
-- email (`.eml`, `.mbox`): headers and body as text; attachments imported by their own importers
+- email (`.eml`, Apple Mail `.emlx`, `.mbox`): headers and body as text; attachments imported by their own importers
 - chat exports: WhatsApp (`_chat.txt` or the exported `.zip`), Telegram Desktop JSON
   (`result.json`, one chat or a whole account), Slack workspace exports (the `.zip`, or
   extracted `YYYY-MM-DD.json` day files) and iMessage text from `imessage-exporter -f txt`.
@@ -701,6 +702,8 @@ anytopdf convert . -o archive.pdf
 anytopdf convert photo.jpg meeting.mp4 transcript.srt -o searchable.pdf
 anytopdf convert meeting.mp4 --transcript meeting.vtt -o meeting.pdf
 anytopdf convert . --filter 'invoice|receipt' -o receipts.pdf
+anytopdf convert ~/Docs --sort modified --toc --page-header -o docs.pdf
+anytopdf convert ~/Docs --split-top-dirs --output-dir pdfs/
 anytopdf convert https://example.com/post -o post.pdf
 anytopdf convert 'https://www.youtube.com/watch?v=…' -o talk.pdf
 
@@ -723,6 +726,33 @@ anytopdf convert meeting.mp4 \
   --scene-threshold 0.30 \
   -o meeting.pdf
 ```
+
+### Folders
+
+A directory input is walked recursively (`--max-depth N` stops N levels down; 1 keeps
+only the files directly inside it) and every importable file lands in one PDF, mixed
+formats included. Each file keeps its own pages: images, PDF and Office pages stay
+whole pages, and `--html-render` keeps HTML layout.
+
+- `--sort path|name|modified|created|size|type` orders the files; `--sort-reverse`
+  flips it. `path` (the default) interleaves files and subfolders by full path. The
+  other keys sort each folder's files (names compare numbers by value, so `2.jpg`
+  comes before `10.jpg`) and put them before its subfolders.
+- Subfolders become nested bookmarks, one section per folder.
+- `--toc` adds a table of contents at the top: one line per folder and file with its
+  page number, each line a link to that page.
+- `--page-header` prints the source file name on the left and the page number on the
+  right of every page. Image pages get an 18 pt strip above the image, so the header
+  never covers the page.
+- `--split-top-dirs` writes one PDF per top-level folder of each directory input,
+  plus one named after the directory for the files directly inside it, into
+  `--output-dir` (default: the current directory).
+
+The embedded manifest and chunks are the same as for any other run. The same options
+can be set in the configuration file as `max_depth`, `sort`, `sort_reverse`, `toc` and
+`page_header`. A file that fails to import, or that the renderer cannot draw, is
+skipped with a warning (`import.failed`, `render.failed`) and the rest of the PDF is
+still written; `--fail-fast` stops instead.
 
 ### URL inputs
 
@@ -1216,6 +1246,7 @@ Per-release detail is in [ROADMAP.md](ROADMAP.md).
 - [x] Simple form `anytopdf <inputs...> -o out.pdf`, no subcommand, `-o` anywhere
 - [x] Automatic `<stem>.pdf` naming, numbered and never clobbering
 - [x] `--output-dir` writes one PDF per input
+- [x] Folder inputs: `--sort`, `--max-depth`, folder bookmarks, linked `--toc`, `--page-header`, `--split-top-dirs`
 - [x] Distinct exit codes
 - [x] Batch continues past failed inputs by default, `--fail-fast` to stop
 - [x] `--json` for convert, probe, doctor and plugins, with capabilities and published JSON Schemas
@@ -1251,7 +1282,8 @@ Per-release detail is in [ROADMAP.md](ROADMAP.md).
 - [x] PDF input: Poppler renders each page and `pdftotext -bbox-layout` lines become the hidden text layer, so only textless pages are OCR'd; without Poppler the page text is imported as text pages with a `provider.missing` notice
 - [x] HTML importer: `.html`/`.htm`/`.xhtml` or a doctype becomes a text page without scripts, styles or markup
 - [x] URL inputs: web pages become readable text plus a headless-Chrome snapshot, video and podcast links go through yt-dlp with their captions, other links are imported by content type
-- [x] Email importer: `.eml` and `.mbox` messages become text pages; attachments and forwarded messages are imported through the registry (nested at most 4 deep), unimportable ones warn `input.members-not-imported`
+- [x] CSV and TSV importer: one record chunk per row, named by the header row
+- [x] Email importer: `.eml`, `.emlx` and `.mbox` messages become text pages; attachments and forwarded messages are imported through the registry (nested at most 4 deep), unimportable ones warn `input.members-not-imported`
 - [x] Chat exports: WhatsApp, Telegram, Slack and iMessage (`imessage-exporter` text) conversations with speakers, timestamps and attachments inline
 - [x] Archive importer: zip and (gzipped) tar members are extracted into the job workspace under sanitized names (no traversal, links skipped) with caps of 512 MiB per member, 1 GiB per archive, 10,000 entries, a 200:1 zip compression ratio, and 2 GiB / 10,000 members per input across nesting
 - [x] HEIC/HEIF/AVIF importer: the first of `sips`, `heif-convert`, `magick` or `convert` that decodes the photo produces the page; without one the input is skipped with `import.failed`

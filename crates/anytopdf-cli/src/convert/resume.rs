@@ -4,7 +4,7 @@
 use crate::cli::ConvertArgs;
 use crate::diskspace;
 use crate::exit::{CliError, ExitClass, fail};
-use anytopdf_core::{Checkpoint, RuntimePluginPolicy, sha256_hex};
+use anytopdf_core::{Checkpoint, Diagnostic, DiagnosticCode, RuntimePluginPolicy, sha256_hex};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -62,6 +62,21 @@ fn neutral(debug: &str) -> String {
         out = out.replace(&format!(" {flag}: true"), &format!(" {flag}: false"));
     }
     out
+}
+
+/// The notice that an interrupted run's finished work was reused, if any was.
+pub(super) fn reused_notice(cp: &Checkpoint) -> Option<Diagnostic> {
+    let reused = cp.reused();
+    (reused.imports > 0 || reused.units > 0).then(|| {
+        Diagnostic::new(
+            DiagnosticCode::ResumeReused,
+            format!(
+                "continued an interrupted run: reused {} files and {} page steps already done \
+                 (--no-resume starts over)",
+                reused.imports, reused.units
+            ),
+        )
+    })
 }
 
 /// Whether a failed run's saved work is kept for a rerun of the same command:

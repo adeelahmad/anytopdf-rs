@@ -1,6 +1,7 @@
 //! Format-neutral model for structured data (JSON today; YAML, TOML or CSV
 //! readers only need to produce a [`Node`]): shape detection and the text
 //! layouts the structured importer renders.
+pub(crate) mod csv;
 pub(crate) mod json;
 
 use std::fmt::Write as _;

@@ -574,3 +574,124 @@ fn draw_boxes_strokes_labelled_artifacts_over_the_frame() {
         .count();
     assert_eq!(strokes, 1);
 }
+
+#[test]
+fn toc_lists_folders_and_sources_with_linked_page_numbers() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut graph = graph(dir.path());
+    graph.sources[1]
+        .metadata
+        .insert("outline.folders".into(), "Photos".into());
+    graph.metadata.insert(crate::TOC_KEY.into(), "on".into());
+    let (bytes, report) = render(dir.path(), &graph, "toc.pdf");
+    // Contents, notes, photo, provenance.
+    assert_eq!(report.pages, 4);
+    let texts = page_texts(&bytes);
+    let toc = &texts[0];
+    for line in ["Contents", "notes.txt", "Photos", "image.png"] {
+        assert!(toc.contains(line), "{line} missing from {toc:?}");
+    }
+    assert!(
+        texts[1].contains("visiblemarker"),
+        "content follows the contents"
+    );
+    let unit_first: Vec<usize> = graph
+        .units
+        .iter()
+        .map(|u| report.unit_pages[&u.id].first)
+        .collect();
+    assert_eq!(unit_first, [2, 3]);
+
+    // Each row links to its page: notes -> page 2, Photos and image.png -> page 3.
+    let doc = lopdf::Document::load_mem(&bytes).unwrap();
+    let pages = doc.get_pages();
+    let page_ids: Vec<lopdf::ObjectId> = pages.values().copied().collect();
+    let annots = doc
+        .get_dictionary(page_ids[0])
+        .unwrap()
+        .get_deref(b"Annots", &doc)
+        .unwrap()
+        .as_array()
+        .unwrap()
+        .clone();
+    let targets: Vec<usize> = annots
+        .iter()
+        .map(|a| {
+            let annot = doc.get_dictionary(a.as_reference().unwrap()).unwrap();
+            let dest = annot.get_deref(b"Dest", &doc).unwrap().as_array().unwrap();
+            let page = dest[0].as_reference().unwrap();
+            page_ids.iter().position(|p| *p == page).unwrap() + 1
+        })
+        .collect();
+    assert_eq!(targets, [2, 3, 3]);
+}
+
+#[test]
+fn page_header_names_the_source_without_covering_the_image() {
+    let dir = tempfile::tempdir().unwrap();
+    let plain = graph(dir.path());
+    let mut headed = graph(dir.path());
+    headed
+        .metadata
+        .insert(crate::PAGE_HEADER_KEY.into(), "on".into());
+    // Wide enough for the file name; the fixture image is a 40 px thumbnail.
+    ::image::RgbImage::new(800, 200)
+        .save(dir.path().join("image.png"))
+        .unwrap();
+    let (plain_bytes, _) = render(dir.path(), &plain, "plain.pdf");
+    let (bytes, report) = render(dir.path(), &headed, "header.pdf");
+    assert_eq!(report.pages, 3, "a header adds no pages");
+    let texts = page_texts(&bytes);
+    assert!(
+        texts[0].contains("notes.txt") && texts[0].contains('1'),
+        "{:?}",
+        texts[0]
+    );
+    assert!(
+        texts[1].contains("image.png") && texts[1].contains('2'),
+        "{:?}",
+        texts[1]
+    );
+    assert!(texts[2].contains("Provenance"));
+    assert!(!page_texts(&plain_bytes)[1].contains("image.png"));
+
+    let height = |bytes: &[u8]| {
+        let doc = lopdf::Document::load_mem(bytes).unwrap();
+        let page = *doc.get_pages().get(&2).unwrap();
+        let mediabox = doc
+            .get_dictionary(page)
+            .unwrap()
+            .get(b"MediaBox")
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .clone();
+        mediabox[3].as_float().unwrap() - mediabox[1].as_float().unwrap()
+    };
+    let band = height(&bytes) - height(&plain_bytes);
+    assert!((band - HEADER_BAND_PT).abs() < 0.01, "band {band}");
+}
+
+#[test]
+fn office_symbol_bullets_render_as_unicode_bullets() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = SourceRecord::new(dir.path().join("list.docx"));
+    let graph = DocumentGraph {
+        units: vec![Unit::text(source.id, "\u{f0b7} first item".into())],
+        sources: vec![source],
+        metadata: Default::default(),
+    };
+    let renderer = PdfARenderer {
+        unicode_font: None,
+        ..renderer(dir.path())
+    };
+    let out = dir.path().join("bullets.pdf");
+    let report = renderer.render(&ctx(dir.path()), &graph, &out).unwrap();
+    assert!(
+        !report.warnings.iter().any(|w| w.contains("lacks")),
+        "{:?}",
+        report.warnings
+    );
+    let text = &page_texts(&fs::read(&out).unwrap())[0];
+    assert!(text.contains("\u{2022} first item"), "{text:?}");
+}
