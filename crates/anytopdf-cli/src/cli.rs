@@ -416,6 +416,37 @@ pub(crate) struct ConvertArgs {
     #[arg(long)]
     pub(crate) include_hidden: bool,
 
+    /// Only look this many folder levels into directory inputs (1 = only the files
+    /// directly inside).
+    #[arg(long, value_name = "N", value_parser = clap::value_parser!(u32).range(1..))]
+    pub(crate) max_depth: Option<u32>,
+
+    /// Order of files found in directories: path (default) interleaves files and
+    /// subfolders by full path; name, modified, created, size and type sort each
+    /// folder's files (names compare numbers by value) before its subfolders.
+    #[arg(long, value_enum, default_value_t = crate::convert::SortKey::Path)]
+    pub(crate) sort: crate::convert::SortKey,
+
+    /// Reverse the --sort order (newest or largest first).
+    #[arg(long)]
+    pub(crate) sort_reverse: bool,
+
+    /// Put a table of contents at the top of the PDF: one line per folder and file
+    /// with its page number, each linking to its page.
+    #[arg(long)]
+    pub(crate) toc: bool,
+
+    /// Print the source file name and the page number at the top of every page.
+    /// Image pages get a strip above the image, so the page itself is not covered.
+    #[arg(long)]
+    pub(crate) page_header: bool,
+
+    /// Write one PDF per top-level folder of each directory input, plus one named
+    /// after the directory for the files directly inside it, into --output-dir
+    /// (default: the current directory).
+    #[arg(long, conflicts_with = "output")]
+    pub(crate) split_top_dirs: bool,
+
     /// Transcript file to attach to media (repeatable).
     #[arg(long = "transcript")]
     pub(crate) transcripts: Vec<PathBuf>,

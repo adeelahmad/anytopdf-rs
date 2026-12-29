@@ -147,6 +147,11 @@ const CONVERT_FLAGS: &[Binding] = &[
     bind("renderer", "--renderer", "renderer"),
     bind("filter", "--filter", "filter"),
     bind("include_hidden", "--include-hidden", "include_hidden"),
+    bind("max_depth", "--max-depth", "max_depth"),
+    bind("sort", "--sort", "sort"),
+    bind("sort_reverse", "--sort-reverse", "sort_reverse"),
+    bind("toc", "--toc", "toc"),
+    bind("page_header", "--page-header", "page_header"),
     bind("profile", "--profile", "profile"),
     negate(
         "no_provenance_page",
@@ -420,6 +425,11 @@ struct Settings {
     strict: bool,
     fail_fast: bool,
     include_hidden: bool,
+    max_depth: u32,
+    sort: String,
+    sort_reverse: bool,
+    toc: bool,
+    page_header: bool,
     #[serde(default)]
     filter: Option<String>,
     provenance_page: bool,
@@ -471,6 +481,11 @@ pub(crate) fn apply(cli: &mut Cli, matches: &ArgMatches, resolved: &Resolved) ->
         args.strict = settings.strict;
         args.fail_fast = settings.fail_fast;
         args.include_hidden = settings.include_hidden;
+        args.max_depth = (settings.max_depth > 0).then_some(settings.max_depth);
+        args.sort = settings.sort.parse().map_err(|e| anyhow!("sort: {e}"))?;
+        args.sort_reverse = settings.sort_reverse;
+        args.toc = settings.toc;
+        args.page_header = settings.page_header;
         if !given(m, "filter") {
             args.filter = settings.filter;
         }

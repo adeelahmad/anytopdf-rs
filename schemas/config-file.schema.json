@@ -31,6 +31,40 @@
       "type": "boolean",
       "default": false
     },
+    "max_depth": {
+      "description": "Folder levels to look into directory inputs; 0 means no limit (--max-depth).",
+      "type": "integer",
+      "minimum": 0,
+      "default": 0
+    },
+    "sort": {
+      "description": "Order of files found in directories: path, name, modified, created, size or type (--sort).",
+      "type": "string",
+      "enum": [
+        "path",
+        "name",
+        "modified",
+        "created",
+        "size",
+        "type"
+      ],
+      "default": "path"
+    },
+    "sort_reverse": {
+      "description": "Reverse the sort order (--sort-reverse).",
+      "type": "boolean",
+      "default": false
+    },
+    "toc": {
+      "description": "Put a linked table of contents at the top of the PDF (--toc).",
+      "type": "boolean",
+      "default": false
+    },
+    "page_header": {
+      "description": "Print the source file name and page number at the top of every page (--page-header).",
+      "type": "boolean",
+      "default": false
+    },
     "filter": {
       "description": "Only convert discovered inputs whose path matches this regular expression (--filter).",
       "type": "string"

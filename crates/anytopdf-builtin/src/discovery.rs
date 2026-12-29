@@ -10,6 +10,8 @@ use walkdir::WalkDir;
 pub struct DiscoveryOptions {
     pub include_hidden: bool,
     pub filter: Option<Regex>,
+    /// Folder levels to descend into a directory input; 1 keeps only its own files.
+    pub max_depth: Option<usize>,
 }
 
 pub fn discover_inputs(inputs: &[PathBuf], opts: &DiscoveryOptions) -> Result<Vec<PathBuf>> {
@@ -24,6 +26,7 @@ pub fn discover_inputs(inputs: &[PathBuf], opts: &DiscoveryOptions) -> Result<Ve
 
         if input.is_dir() {
             for entry in WalkDir::new(input)
+                .max_depth(opts.max_depth.unwrap_or(usize::MAX))
                 .follow_links(false)
                 .into_iter()
                 .filter_entry(|entry| {
@@ -97,7 +100,7 @@ mod tests {
             &inputs,
             &DiscoveryOptions {
                 include_hidden: true,
-                filter: None,
+                ..Default::default()
             },
         )
         .unwrap();
@@ -121,7 +124,7 @@ mod tests {
         symlink(root.path(), root.path().join("loop")).unwrap();
         let options = DiscoveryOptions {
             include_hidden: true,
-            filter: None,
+            ..Default::default()
         };
         let paths = discover_inputs(&[root.path().into()], &options).unwrap();
         assert_eq!(
@@ -146,6 +149,23 @@ mod tests {
         let paths =
             discover_inputs(std::slice::from_ref(&hidden), &DiscoveryOptions::default()).unwrap();
         assert_eq!(paths, vec![hidden.canonicalize().unwrap().join("a.txt")]);
+    }
+
+    #[test]
+    fn max_depth_limits_how_far_directories_are_walked() {
+        let root = tempfile::tempdir().unwrap();
+        fs::create_dir_all(root.path().join("a/b")).unwrap();
+        for f in ["top.txt", "a/mid.txt", "a/b/deep.txt"] {
+            fs::write(root.path().join(f), "x").unwrap();
+        }
+        let count = |depth| {
+            let opts = DiscoveryOptions {
+                max_depth: depth,
+                ..Default::default()
+            };
+            discover_inputs(&[root.path().into()], &opts).unwrap().len()
+        };
+        assert_eq!((count(Some(1)), count(Some(2)), count(None)), (1, 2, 3));
     }
 
     #[test]

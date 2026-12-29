@@ -24,6 +24,7 @@ pub enum DiagnosticCode {
     TranscriptAmbiguous,
     CaptionUnreadable,
     RenderWarning,
+    RenderFailed,
     ManifestSidecar,
     ExtractVersionMismatch,
     AskLlmFailed,
@@ -49,6 +50,7 @@ impl DiagnosticCode {
         Self::TranscriptAmbiguous,
         Self::CaptionUnreadable,
         Self::RenderWarning,
+        Self::RenderFailed,
         Self::ManifestSidecar,
         Self::ExtractVersionMismatch,
         Self::AskLlmFailed,
@@ -74,6 +76,7 @@ impl DiagnosticCode {
             Self::TranscriptAmbiguous => "transcript.ambiguous",
             Self::CaptionUnreadable => "caption.unreadable",
             Self::RenderWarning => "render.warning",
+            Self::RenderFailed => "render.failed",
             Self::ManifestSidecar => "manifest.sidecar",
             Self::ExtractVersionMismatch => "extract.version-mismatch",
             Self::AskLlmFailed => "ask.llm-failed",
@@ -98,6 +101,7 @@ impl DiagnosticCode {
                 | Self::ImportFailed
                 | Self::ImportInvalid
                 | Self::ImportDuplicateId
+                | Self::RenderFailed
         )
     }
 }
@@ -163,13 +167,14 @@ mod tests {
     use super::*;
     use DiagnosticCode::*;
 
-    const SKIPS: [DiagnosticCode; 6] = [
+    const SKIPS: [DiagnosticCode; 7] = [
         InputNotFile,
         InputUnreadable,
         InputUnsupported,
         ImportFailed,
         ImportInvalid,
         ImportDuplicateId,
+        RenderFailed,
     ];
 
     fn well_formed(s: &str) -> bool {
@@ -184,7 +189,7 @@ mod tests {
 
     #[test]
     fn codes_have_unique_stable_strings() {
-        assert_eq!(DiagnosticCode::ALL.len(), 21);
+        assert_eq!(DiagnosticCode::ALL.len(), 22);
         let strings: Vec<&str> = DiagnosticCode::ALL.iter().map(|c| c.as_str()).collect();
         let unique: std::collections::BTreeSet<&str> = strings.iter().copied().collect();
         assert_eq!(unique.len(), strings.len(), "codes must be pairwise unique");
@@ -204,7 +209,7 @@ mod tests {
 
     #[test]
     fn only_optional_provider_notices_are_informational() {
-        assert_eq!(DiagnosticCode::ALL.len(), 21);
+        assert_eq!(DiagnosticCode::ALL.len(), 22);
         let info = [ProviderMissing, OcrFallback, ManifestSidecar];
         for code in DiagnosticCode::ALL {
             let expected = if info.contains(code) {
@@ -230,7 +235,7 @@ mod tests {
 
     #[test]
     fn wire_form_round_trips_every_code() {
-        assert_eq!(DiagnosticCode::ALL.len(), 21);
+        assert_eq!(DiagnosticCode::ALL.len(), 22);
         for code in DiagnosticCode::ALL {
             let wire = Diagnostic::new(*code, "msg with [brackets]").to_string();
             let parsed = Diagnostic::from_wire(&wire);

@@ -1,5 +1,23 @@
 # Changelog
 
+## Unreleased
+
+### Behaviour changes
+
+- Folder inputs: `--sort path|name|modified|created|size|type` and `--sort-reverse`
+  order the files (default `path` keeps the old order), `--max-depth N` limits
+  recursion, subfolders become nested bookmarks, `--toc` adds a linked table of
+  contents at the top, `--page-header` prints the file name and page number on every
+  page (image pages get a strip above the image), and `--split-top-dirs` writes one
+  PDF per top-level folder. Config keys `max_depth`, `sort`, `sort_reverse`, `toc`,
+  `page_header`.
+- A source the renderer cannot draw is left out with a `render.failed` skip instead of
+  failing the whole PDF; with several outputs, the others are still written.
+- Office Symbol and Wingdings bullets (U+F0B7 and others) render as Unicode bullets
+  instead of being dropped.
+- CSV and TSV files are imported as one record chunk per row, and Apple Mail `.emlx`
+  messages as email.
+
 ## 0.5.0
 
 Apache Tika for every format no built-in importer reads.
