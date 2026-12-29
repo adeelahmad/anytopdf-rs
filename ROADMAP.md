@@ -102,6 +102,12 @@ Status: sprint 4 closed on 2026-10-05; the work listed under "After sprint 4" me
 ## Apache Tika importer (merged 2026-10-10, 0.5.0)
 - [x] any other format Apache Tika reads, through `anytopdf-plugin-tika` (Tika server or `tika-app` jar)
 
+## Big folders (merged 2026-12-29, 0.6.0)
+- [x] folder sort, depth limit, nested bookmarks, linked TOC, page headers, one PDF per top folder
+- [x] CSV/TSV rows and Apple Mail `.emlx` as inputs; Markdown laid out as formatted pages
+- [x] progress bar, disk-space guard and resumable runs
+- [x] `--volume-pages N` splits huge outputs into volumes with bounded memory
+
 ## Backlog
 
 Priority order as of sprint 4 sign-off, with status on `main`.
