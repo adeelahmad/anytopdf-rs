@@ -243,9 +243,32 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("--verify-tag", publish)
         self.assertIn("workflow_dispatch:", self.release)
 
+    def test_release_cache_warms_every_package_cache_on_main(self):
+        # Tag runs only see caches from their tag or main, so release-cache.yml must
+        # build each package with the same runner, target, features and cache key.
+        entry = re.compile(r"- runner: ([\w.-]+)\s+target: ([\w-]+)\s+no_default_features: '(\d)'(?:\s+cache: ([\w.-]+))?")
+        warm_source = (ROOT / ".github/workflows/release-cache.yml").read_text(encoding="utf-8")
+        warm = {match.groups() for match in entry.finditer(warm_source)}
+        package = job_source(self.release, "package")
+        self.assertIn("shared-key: release-${{ matrix.target }}", package)
+        expected = {(runner, target, flag, "release-" + target)
+                    for runner, target, flag, _ in entry.findall(package)}
+        self.assertEqual(len(expected), 5)
+        fallback = job_source(self.release, "package-arm64-fallback")
+        self.assertIn("shared-key: release-aarch64-apple-darwin-cross", fallback)
+        self.assertRegex(fallback, r"runs-on: macos-15-intel")
+        expected.add(("macos-15-intel", "aarch64-apple-darwin", "0", "release-aarch64-apple-darwin-cross"))
+        self.assertEqual(warm, expected)
+        self.assertIn("shared-key: ${{ matrix.cache }}", warm_source)
+        self.assertIn("make build-release", warm_source)
+        self.assertIn("branches: [main]", warm_source)
+        self.assertIn("schedule:", warm_source)
+        self.assertNotIn("upload-artifact", warm_source)
+
     def test_no_retired_runner_labels(self):
         # GitHub rejects retired images before any step runs ("configuration not supported").
-        for name, source in (("ci", self.ci), ("release", self.release)):
+        for name in ("ci", "release", "release-cache", "pages"):
+            source = (ROOT / f".github/workflows/{name}.yml").read_text(encoding="utf-8")
             for label in re.findall(r"runs-on:\s*([\w.-]+)", source):
                 self.assertNotIn(label, {"macos-12", "macos-13", "macos-14", "ubuntu-20.04", "windows-2019"},
                                  f"{name}.yml uses retired runner {label}")
