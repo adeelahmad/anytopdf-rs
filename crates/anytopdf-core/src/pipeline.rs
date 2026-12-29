@@ -426,6 +426,7 @@ impl Pipeline {
             }
         }
 
+        crate::dedupe_diagnostics(&mut warnings);
         Ok(PipelineRun {
             graph,
             warnings,

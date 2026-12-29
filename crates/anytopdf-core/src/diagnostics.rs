@@ -163,6 +163,13 @@ impl Diagnostic {
     }
 }
 
+/// Drops repeats of a diagnostic already in the list (same code, message and
+/// input), keeping the first: a provider missing for every input is reported once.
+pub fn dedupe_diagnostics(diagnostics: &mut Vec<Diagnostic>) {
+    let mut seen = std::collections::HashSet::new();
+    diagnostics.retain(|d| seen.insert((d.code.as_str(), d.message.clone(), d.input.clone())));
+}
+
 impl fmt::Display for Diagnostic {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "[{}] {}", self.code.as_str(), self.message)
@@ -239,6 +246,22 @@ mod tests {
             Diagnostic::new(ProviderMissing, "m").severity,
             Severity::Info
         );
+    }
+
+    #[test]
+    fn dedupe_keeps_the_first_of_each_repeat_in_order() {
+        let missing = Diagnostic::new(ProviderMissing, "exiftool unavailable");
+        let a = Diagnostic::for_input(ImportFailed, "a.pdf", "bad");
+        let b = Diagnostic::for_input(ImportFailed, "b.pdf", "bad");
+        let mut list = vec![
+            missing.clone(),
+            a.clone(),
+            missing.clone(),
+            b.clone(),
+            a.clone(),
+        ];
+        dedupe_diagnostics(&mut list);
+        assert_eq!(list, [missing, a, b]);
     }
 
     #[test]

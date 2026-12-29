@@ -4,6 +4,9 @@
 
 ### Behaviour changes
 
+- A notice repeated for every input, such as `provider.missing` for ExifTool, is
+  reported once per run, and `--quiet` now hides informational notices (warnings and
+  errors still print).
 - Folder inputs: `--sort path|name|modified|created|size|type` and `--sort-reverse`
   order the files (default `path` keeps the old order), `--max-depth N` limits
   recursion, subfolders become nested bookmarks, `--toc` adds a linked table of

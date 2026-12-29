@@ -94,6 +94,9 @@ pub(crate) fn convert(args: ConvertArgs, policy: &RuntimePluginPolicy) -> Result
     );
     let mut outcome = ConvertOutcome::default();
     let mut redactor = Redactor::new(profile == Profile::Share);
+    if args.quiet {
+        redactor.hide_info();
+    }
     for path in args
         .inputs
         .iter()
@@ -723,6 +726,9 @@ pub(crate) fn print_diagnostic(d: &Diagnostic) {
 }
 
 pub(crate) fn print_redacted(d: &Diagnostic, redactor: &Redactor) {
+    if redactor.hides(d.severity) {
+        return;
+    }
     let level = match d.severity {
         Severity::Info => "INFO",
         Severity::Warning => "WARNING",
