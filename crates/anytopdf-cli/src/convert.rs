@@ -3,6 +3,7 @@ mod order;
 mod progress;
 mod resume;
 mod stage;
+mod volumes;
 
 pub(crate) use order::SortKey;
 
@@ -569,7 +570,9 @@ fn convert_inner(
         docs.push((None, whole));
     }
 
-    // Render every document into staging before publishing any output.
+    // Render every document into staging before publishing any output; staged
+    // PDFs wait on disk, so memory holds one document at a time.
+    let docs = volumes::split(docs, args.volume_pages.map(|n| n as usize));
     let mut staged_docs = Vec::new();
     emit(
         sink,
@@ -577,10 +580,10 @@ fn convert_inner(
             stage: Stage::Render.as_str(),
         },
     );
-    progress.rendering(docs.iter().map(|(_, g)| g.units.len()).sum());
+    progress.rendering(docs.iter().map(|(_, _, g)| g.units.len()).sum());
     let several = docs.len() > 1;
     let mut render_skips = Vec::new();
-    for (i, (source_path, graph)) in docs.into_iter().enumerate() {
+    for (i, (name, volume, graph)) in docs.into_iter().enumerate() {
         run.graph = graph;
         let staged = run.context.workspace.join(format!("result-{i}.pdf"));
         let staged_doc = stage_isolating(
@@ -595,7 +598,7 @@ fn convert_inner(
         match staged_doc {
             Ok((doc, skips)) => {
                 render_skips.extend(skips);
-                staged_docs.push((source_path, doc));
+                staged_docs.push(((name, volume), doc));
             }
             // With one PDF per input or folder, a PDF that cannot be rendered is
             // skipped like a failing input; the others are still written.
@@ -641,23 +644,20 @@ fn convert_inner(
         },
     );
 
-    let mut published = Vec::new();
-    if let Some(dir) = &split_dir {
-        let dir = std::path::absolute(dir)?;
-        let mut taken = protected.clone();
-        taken.extend(dump_dest.clone());
-        for (name, _) in &staged_docs {
-            let base = dir.join(format!("{}.pdf", name.as_deref().unwrap_or_default()));
-            let path = naming::next_free(&base, &taken, !args.overwrite)?;
-            taken.push(naming::resolve(&path)?);
-            published.push(path);
-        }
-    } else if let Some((out_path, _)) = single {
-        published.push(out_path);
-    }
+    let mut taken = protected.clone();
+    taken.extend(dump_dest.clone());
+    let labels: Vec<_> = staged_docs.iter().map(|(label, _)| label.clone()).collect();
+    let single_path = single.map(|(p, _)| p);
+    let published = volumes::output_paths(
+        &labels,
+        split_dir.as_deref(),
+        single_path.as_deref(),
+        taken,
+        args.overwrite,
+    )?;
 
     for (out_path, (_, doc)) in published.iter().zip(&staged_docs) {
-        publish_output(out_path, &doc.bytes, args.overwrite)?;
+        publish_output(out_path, &std::fs::read(&doc.path)?, args.overwrite)?;
         emit(
             sink,
             Event::OutputWritten {
