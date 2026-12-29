@@ -237,7 +237,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("make package", package)
         self.assertIn("if-no-files-found: error", package)
         publish = job_source(self.release, "publish")
-        self.assertRegex(publish, r"needs:\s*package\b")
+        self.assertRegex(publish, r"needs:\s*\[?package\b")
         self.assertRegex(publish, r"if:.*github.event_name == 'push'.*refs/tags/v")
         self.assertLess(publish.index("SHA256SUMS"), publish.index("gh release create"))
         self.assertIn("--verify-tag", publish)

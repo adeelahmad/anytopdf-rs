@@ -25,7 +25,7 @@ BINARY ?= $(RELEASE_DIR)/anytopdf$(EXE_SUFFIX)
 PLUGINS ?= anytopdf-plugin-audio-events anytopdf-plugin-clip anytopdf-plugin-face-id anytopdf-plugin-faces anytopdf-plugin-objects anytopdf-plugin-sentiment anytopdf-plugin-tika anytopdf-plugin-vlm anytopdf-plugin-whisper
 PLUGIN_BINARIES = $(foreach plugin,$(PLUGINS),$(RELEASE_DIR)/$(plugin)$(EXE_SUFFIX))
 
-.PHONY: all deps providers release-deps release-plan release-resume commit-check help build build-release release fmt fmt-check check lint test test-no-default test-python verify smoke ci package doctor clean printer printer-smoke printer-remote-smoke
+.PHONY: all deps providers release-deps release-plan release-resume commit-check help build build-release release fmt fmt-check check lint test test-no-default test-python verify smoke ci package package-cross doctor clean printer printer-smoke printer-remote-smoke
 
 all: build-release
 
@@ -110,6 +110,10 @@ ci: verify
 
 package: smoke
 	$(foreach plugin,$(PLUGIN_BINARIES),"$(plugin)" --anytopdf-manifest >/dev/null &&) true
+	"$(PYTHON)" scripts/package.py --target "$(PACKAGE_TARGET)" --binary "$(BINARY)" $(foreach plugin,$(PLUGIN_BINARIES),--plugin "$(plugin)") --output "$(DIST_DIR)"
+
+# Archive a cross-built TARGET that cannot run here; smoke-test it on its own platform.
+package-cross: build-release
 	"$(PYTHON)" scripts/package.py --target "$(PACKAGE_TARGET)" --binary "$(BINARY)" $(foreach plugin,$(PLUGIN_BINARIES),--plugin "$(plugin)") --output "$(DIST_DIR)"
 
 doctor: | deps
