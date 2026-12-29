@@ -4,6 +4,10 @@
 
 ### Behaviour changes
 
+- `--volume-pages N` splits a large output into numbered volumes of about N pages
+  (`out-001.pdf`, ...), never splitting a file, so huge folders render with bounded
+  memory; one PDF stays the default. Rendered PDFs now wait on disk instead of in
+  memory until every output is written.
 - A notice repeated for every input, such as `provider.missing` for ExifTool, is
   reported once per run, and `--quiet` now hides informational notices (warnings and
   errors still print).

@@ -896,6 +896,14 @@ early if the disk clearly lacks it. While running, it stops cleanly once less th
 256 MB is left on the work-folder or output disk, keeping the finished work so the
 same command continues after space is freed. `--no-space-check` skips both checks.
 
+One PDF is the default. For very large folders, `--volume-pages N` writes volumes
+of about N pages instead (`out-001.pdf`, `out-002.pdf`, ...; with `--output-dir` or
+`--split-top-dirs`, per output), so the renderer only ever holds one volume in
+memory; a file is never split across volumes and a folder that fits stays one PDF.
+On 120 large photos (104 MB) peak memory went from about 1 GB for one PDF to about
+190 MB with `--volume-pages 20`. Finished PDFs wait on disk, not in memory, until
+all are written.
+
 ### Progress events
 
 `anytopdf convert --events` writes one NDJSON object per line to stderr

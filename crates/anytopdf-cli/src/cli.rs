@@ -561,6 +561,12 @@ pub(crate) struct ConvertArgs {
     /// gets nearly full.
     #[arg(long)]
     pub(crate) no_space_check: bool,
+
+    /// Split each output into volumes of about N pages (`out-001.pdf`, `out-002.pdf`,
+    /// ...) so very large folders render with bounded memory. Files are never split
+    /// across volumes. Default: one PDF.
+    #[arg(long, value_name = "N", value_parser = clap::value_parser!(u32).range(1..))]
+    pub(crate) volume_pages: Option<u32>,
 }
 
 #[derive(Debug, Subcommand)]

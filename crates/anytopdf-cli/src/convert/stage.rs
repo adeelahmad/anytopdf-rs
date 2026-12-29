@@ -8,7 +8,8 @@ use anytopdf_pdf::{CHUNKS_FILE, EmbeddedFile, MANIFEST_FILE, embed_files, read_e
 use std::path::Path;
 
 pub(super) struct StagedDocument {
-    pub(super) bytes: Vec<u8>,
+    /// The finished PDF, kept on disk until it is published.
+    pub(super) path: std::path::PathBuf,
     pub(super) pages: usize,
     pub(super) sources: Vec<serde_json::Value>,
     pub(super) sidecars: Option<(Vec<u8>, Vec<u8>)>,
@@ -175,8 +176,12 @@ pub(super) fn stage_document(
     // The published path is not known yet; `search::record` sets it.
     let index =
         index.then(|| anytopdf_index::Document::from_graph(staged, &bytes, &run.graph, &report));
+    tag(
+        ExitClass::Render,
+        std::fs::write(staged, &bytes).context("save staged PDF"),
+    )?;
     Ok(StagedDocument {
-        bytes,
+        path: staged.to_path_buf(),
         pages: report.pages,
         sources,
         sidecars,
