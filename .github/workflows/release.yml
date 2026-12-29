@@ -2,6 +2,11 @@ name: Release
 
 on:
   workflow_dispatch:
+    inputs:
+      force_arm64_fallback:
+        description: Also cross-build the Apple Silicon package on Intel and smoke-test it (tests the fallback)
+        type: boolean
+        default: false
   push:
     tags: ['v*']
 
@@ -106,10 +111,120 @@ jobs:
           path: dist/*
           if-no-files-found: error
 
+  # GitHub sometimes never assigns an Apple Silicon runner ("not acquired"), which
+  # cancels Package (aarch64-apple-darwin) without running a step. Only then, cross-build
+  # that package on an Intel Mac and smoke-test it on Apple Silicon in a later job. A
+  # package job that ran and failed is never replaced.
+  package-arm64-fallback:
+    name: Package (aarch64-apple-darwin, Intel fallback)
+    needs: [verify, package]
+    if: ${{ !cancelled() && needs.verify.result == 'success' && (needs.package.result != 'success' || inputs.force_arm64_fallback) }}
+    runs-on: macos-15-intel
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      built: ${{ steps.need.outputs.build }}
+    steps:
+      - name: Decide whether the Apple Silicon package needs the fallback
+        id: need
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          FORCE: ${{ inputs.force_arm64_fallback || false }}
+          JOB: Package (aarch64-apple-darwin)
+        run: |
+          job=$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID/jobs?filter=latest&per_page=100" \
+            --jq ".jobs[] | select(.name == env.JOB) | {conclusion, steps: (.steps | length), runner: (.runner_name // \"\")}")
+          echo "$JOB: $job"
+          conclusion=$(jq -r .conclusion <<<"$job")
+          steps=$(jq -r .steps <<<"$job")
+          runner=$(jq -r .runner <<<"$job")
+          if [[ "$FORCE" == true ]]; then
+            build=true
+          elif [[ "$conclusion" == success ]]; then
+            build=false
+          elif [[ "$conclusion" == cancelled && "$steps" == 0 && -z "$runner" ]]; then
+            echo "::warning::No Apple Silicon runner was assigned; cross-building aarch64-apple-darwin on Intel."
+            build=true
+          else
+            echo "::error::$JOB ran and ended '$conclusion'; not replacing a failed package."
+            exit 1
+          fi
+          echo "build=$build" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+        if: steps.need.outputs.build == 'true'
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@1.92.0
+        if: steps.need.outputs.build == 'true'
+        with:
+          targets: aarch64-apple-darwin
+      - uses: actions/setup-python@v5
+        if: steps.need.outputs.build == 'true'
+        with:
+          python-version: '3.12'
+      - uses: Swatinem/rust-cache@v2
+        if: steps.need.outputs.build == 'true'
+        with:
+          key: release-aarch64-apple-darwin-cross
+      - name: Cross-build and package
+        if: steps.need.outputs.build == 'true'
+        env:
+          TARGET: aarch64-apple-darwin
+          NO_DEFAULT_FEATURES: '0'
+          FEATURES: imap
+        run: |
+          make package-cross PYTHON=python
+          for binary in target/aarch64-apple-darwin/release/anytopdf target/aarch64-apple-darwin/release/anytopdf-plugin-*; do
+            [[ "$binary" == *.d ]] && continue
+            test "$(lipo -archs "$binary")" = arm64 || { echo "$binary is not arm64" >&2; exit 1; }
+          done
+      - uses: actions/upload-artifact@v4
+        if: steps.need.outputs.build == 'true'
+        with:
+          name: anytopdf-aarch64-apple-darwin-fallback
+          path: dist/*
+          if-no-files-found: error
+
+  smoke-arm64-fallback:
+    name: Smoke (aarch64-apple-darwin fallback, Apple Silicon)
+    needs: package-arm64-fallback
+    if: ${{ !cancelled() && needs.package-arm64-fallback.outputs.built == 'true' }}
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: anytopdf-aarch64-apple-darwin-fallback
+          path: archives
+      - name: Smoke-test the cross-built package on Apple Silicon
+        run: |
+          test "$(uname -m)" = arm64
+          cd archives
+          archive=$(ls anytopdf-*-aarch64-apple-darwin.tar.gz)
+          shasum -a 256 -c "$archive.sha256"
+          tar -xzf "$archive"
+          folder="$PWD/${archive%.tar.gz}"
+          for plugin in "$folder"/plugins/anytopdf-plugin-*; do
+            "$plugin" --anytopdf-manifest >/dev/null
+          done
+          cd ..
+          python scripts/smoke.py --binary "$folder/anytopdf"
+
   publish:
     name: Publish GitHub Release
-    needs: package
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: [package, package-arm64-fallback, smoke-arm64-fallback]
+    # The archive inventory below still requires all five packages.
+    if: ${{ !cancelled() && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && needs.package-arm64-fallback.result != 'failure' && needs.smoke-arm64-fallback.result != 'failure' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -127,6 +242,17 @@ jobs:
         run: |
           python scripts/release.py validate --tag "$RELEASE_TAG"
           python scripts/release.py notes > release-notes.md
+      - name: Note a fallback-built Apple Silicon package
+        if: needs.package-arm64-fallback.outputs.built == 'true'
+        env:
+          SMOKE: ${{ needs.smoke-arm64-fallback.result }}
+        run: |
+          if [[ "$SMOKE" == success ]]; then
+            tested='It was smoke-tested on an Apple Silicon runner before publication.'
+          else
+            tested='No Apple Silicon runner was free to smoke-test it either, so this package was not run on Apple Silicon before publication.'
+          fi
+          printf '\n> The Apple Silicon (aarch64-apple-darwin) package was cross-built on an Intel Mac because GitHub assigned no Apple Silicon runner. %s\n' "$tested" >> release-notes.md
       - uses: actions/download-artifact@v4
         with:
           pattern: anytopdf-*
@@ -202,7 +328,7 @@ jobs:
   container:
     name: Container image
     needs: [package, publish]
-    if: ${{ !cancelled() && needs.package.result == 'success' && (needs.publish.result == 'success' || needs.publish.result == 'skipped') }}
+    if: ${{ !cancelled() && (needs.publish.result == 'success' || (needs.publish.result == 'skipped' && needs.package.result == 'success')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
