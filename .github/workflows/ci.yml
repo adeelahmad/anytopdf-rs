@@ -22,6 +22,11 @@ jobs:
   verify:
     name: Verify (${{ matrix.os }})
     timeout-minutes: 45
+    env:
+      # The smoke test only needs a working release binary. Fat LTO linked every
+      # tract-based plugin for ~20 min each on macOS, so the job never finished and
+      # rust-cache never saved, keeping every run cold. Release packages keep LTO.
+      CARGO_PROFILE_RELEASE_LTO: 'off'
     strategy:
       fail-fast: false
       matrix:
