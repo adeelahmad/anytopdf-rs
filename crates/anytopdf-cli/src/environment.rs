@@ -563,7 +563,7 @@ mod tests {
                 detail: "Tesseract CLI provider".into(),
             }],
             builtins: vec![
-                descriptor("importer", "text", &["txt", "md"]),
+                descriptor("importer", "text", &["txt"]),
                 descriptor("importer", "ffmpeg-video", &["mp4"]),
                 descriptor("source-enricher", "metadata", &[]),
                 descriptor("unit-enricher", "ocr-auto", &[]),

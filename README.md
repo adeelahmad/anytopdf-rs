@@ -592,7 +592,8 @@ Importers:
 - PWG Raster and Apple Raster (URF) print jobs
 - video through FFmpeg
 - audio container placeholder units
-- text / Markdown
+- plain text
+- Markdown (`.md`, `.markdown`, `.mdown`, `.mkd`, `.mkdn`; CommonMark with tables, task lists, footnotes and strikethrough): imported as readable text without markup (first `#` heading as the title). With `--html-render` the page is laid out with headings, lists, tables and code blocks and printed like an HTML page, with local images beside the file; without a browser it falls back to readable text
 - JSON and JSON Lines (`.json`, `.jsonl`, `.ndjson`, or sniffed): one searchable chunk per record with its key paths, API envelopes such as `{"data": [...]}` split into records, other documents as an indented outline
 - CSV and TSV (`.csv`, `.tsv`; comma, semicolon or tab sniffed from the first line): the first row names the columns and every later row becomes one searchable chunk of `column: value` lines
 - HTML pages (readable text, title and image alt text; no network fetches). With
@@ -732,7 +733,7 @@ anytopdf convert meeting.mp4 \
 A directory input is walked recursively (`--max-depth N` stops N levels down; 1 keeps
 only the files directly inside it) and every importable file lands in one PDF, mixed
 formats included. Each file keeps its own pages: images, PDF and Office pages stay
-whole pages, and `--html-render` keeps HTML layout.
+whole pages, and `--html-render` keeps HTML layout and lays Markdown out as formatted pages.
 
 - `--sort path|name|modified|created|size|type` orders the files; `--sort-reverse`
   flips it. `path` (the default) interleaves files and subfolders by full path. The
@@ -1254,7 +1255,7 @@ Per-release detail is in [ROADMAP.md](ROADMAP.md).
 - [x] krilla 0.8 writer behind `--renderer pdfa` (Rust 1.92, invisible text via fill opacity)
 - [x] `pdfa` as the default renderer
 - [x] Labelled boxes for object, face and OCR regions on visual pages (`--draw-boxes`)
-- [ ] Rendered Markdown
+- [x] Rendered Markdown (`--html-render`)
 - [x] Arabic, Hebrew and CJK shaping, bidi and font fallback (`--renderer pdfa`)
 
 ### Input formats
@@ -1484,7 +1485,7 @@ renderer uses its bundled DejaVu Sans and falls back to system fonts for other s
 separated like `PATH`) for a particular script. Missing glyphs produce warnings.
 Shaping, bidirectional layout and font fallback apply to `pdfa` only; the printpdf
 renderer draws characters in one font, left to right.
-Markdown is rendered as plain text. Audio requires sidecar/explicit transcripts or
+Markdown is laid out only with `--html-render`; otherwise it is readable text. Audio requires sidecar/explicit transcripts or
 a plugin for speech recognition; docTR may download model weights on first use.
 
 `--dump-graph` is a diagnostic sidecar, not a portable media bundle: visual paths
