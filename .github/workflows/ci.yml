@@ -25,7 +25,7 @@ jobs:
     env:
       # The smoke test only needs a working release binary. Fat LTO linked every
       # tract-based plugin for ~20 min each on macOS, so the job never finished and
-      # rust-cache never saved, keeping every run cold. Release packages keep LTO.
+      # rust-cache never saved, keeping every run cold. Release packages keep thin LTO.
       CARGO_PROFILE_RELEASE_LTO: 'off'
     strategy:
       fail-fast: false

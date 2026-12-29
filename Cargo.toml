@@ -86,5 +86,7 @@ krilla = { version = "0.8.2", default-features = false, features = ["raster-imag
 allsorts = { package = "allsorts-azul", version = "0.17.2", default-features = false, features = ["flate2_rust"] }
 
 [profile.release]
-lto = true
+# Thin LTO: measured 2026-12-29 (RELEASING.md, "Thin LTO"), conversion was
+# no slower than fat LTO, linking was ~30% faster, binaries ~10% larger.
+lto = "thin"
 strip = true

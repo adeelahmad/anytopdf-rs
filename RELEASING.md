@@ -309,3 +309,22 @@ Linux or Windows proof, with `cargo build --release` at commit `4ccdcce` on
 
 - before: 8584064 bytes
 - after: 6246336 bytes
+
+## Thin LTO
+
+Since 2026-12-29 `[profile.release]` uses `lto = "thin"` instead of fat LTO
+(`lto = true`), because fat LTO relinked each bundled plugin for minutes and made
+the macOS package jobs the slowest part of a release. Measured on Linux x86_64 (4
+cores, `make build-release FEATURES=imap`, host target, default features):
+
+| | fat LTO | thin LTO |
+|---|---|---|
+| Build from scratch | 780 s | 696 s |
+| Relink after touching workspace sources | 576 s | 412 s |
+| `anytopdf` size | 26.0 MB | 29.2 MB |
+| Largest plugin (clip) size | 26.2 MB | 28.8 MB |
+| Convert a 275-file mixed folder (txt, md, html, csv, json, png; 1988 pages), median of 8 | 8.75 s | 8.52 s |
+| Convert 25 images with the faces plugin (tract inference), median of 6 | 8.81 s | 8.28 s |
+
+Runs alternated between the two builds; the spread within each build (about
+±0.6 s) is larger than the difference, so thin LTO did not slow conversion.
