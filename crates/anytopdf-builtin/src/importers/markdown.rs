@@ -121,7 +121,9 @@ pre{padding:.8em;white-space:pre-wrap;word-break:break-word}pre code{padding:0}\
 table{border-collapse:collapse;margin:.6em 0}th,td{border:1px solid #d0d7de;\
 padding:.3em .6em;text-align:left}th{background:#f4f6f8}\
 blockquote{margin:0;padding:0 1em;color:#59636e;border-left:.25em solid #d0d7de}\
-img{max-width:100%}a{color:#0969da}";
+img{max-width:100%}a{color:#0969da}\
+li:has(>input[type=checkbox]){list-style:none}\
+li>input[type=checkbox]{margin:0 .4em 0 -1.2em}";
 
 fn escape(text: &str) -> String {
     text.replace('&', "&amp;")
