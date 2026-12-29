@@ -136,6 +136,17 @@ fn render_pages(
     source: &SourceRecord,
     chrome: Option<PathBuf>,
 ) -> std::result::Result<Vec<Unit>, (DiagnosticCode, String)> {
+    render_file(ctx, source, &source.path, chrome)
+}
+
+/// Prints the HTML file `page` for `source` (the source itself, or HTML made from
+/// it) and turns each printed page into an image unit with its positioned text.
+pub(super) fn render_file(
+    ctx: &JobContext,
+    source: &SourceRecord,
+    page: &std::path::Path,
+    chrome: Option<PathBuf>,
+) -> std::result::Result<Vec<Unit>, (DiagnosticCode, String)> {
     let missing = |what: &str| (DiagnosticCode::ProviderMissing, format!("{what} not found"));
     let chrome = chrome.ok_or_else(|| missing("Chrome, Chromium or Edge"))?;
     let pdftoppm = which::which("pdftoppm").map_err(|_| missing("Poppler pdftoppm"))?;
@@ -144,8 +155,8 @@ fn render_pages(
     fs::create_dir_all(&root)
         .context("create the render folder")
         .map_err(failed)?;
-    let page = fs::canonicalize(&source.path)
-        .with_context(|| format!("resolve {}", source.path.display()))
+    let page = fs::canonicalize(page)
+        .with_context(|| format!("resolve {}", page.display()))
         .map_err(failed)?;
     let pdf = root.join("page.pdf");
     print_to_pdf(&chrome, &file_url(&page), &pdf, &root, RENDER_TIMEOUT, true).map_err(failed)?;

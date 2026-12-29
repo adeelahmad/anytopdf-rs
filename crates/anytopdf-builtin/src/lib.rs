@@ -63,6 +63,7 @@ pub fn register_builtins(registry: &mut Registry, opts: BuiltinOptions) {
         opts.structured.clone(),
     )));
     registry.register_importer(Arc::new(importers::HtmlImporter::new(opts.html.render)));
+    registry.register_importer(Arc::new(importers::MarkdownImporter::new(opts.html.render)));
     registry.register_importer(Arc::new(importers::EmailImporter));
     registry.register_importer(Arc::new(importers::ArchiveImporter));
     registry.register_importer(Arc::new(importers::SubtitleImporter));

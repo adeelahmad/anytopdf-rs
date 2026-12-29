@@ -28,8 +28,8 @@ impl Plugin for TextImporter {
             name: "text".into(),
             version: env!("CARGO_PKG_VERSION").into(),
             kind: "importer".into(),
-            extensions: vec!["txt".into(), "md".into()],
-            mime_types: vec!["text/plain".into(), "text/markdown".into()],
+            extensions: vec!["txt".into()],
+            mime_types: vec!["text/plain".into()],
             priority: 30,
         }
     }

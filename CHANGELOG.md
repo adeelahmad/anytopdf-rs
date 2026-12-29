@@ -13,6 +13,9 @@
   `page_header`.
 - A source the renderer cannot draw is left out with a `render.failed` skip instead of
   failing the whole PDF; with several outputs, the others are still written.
+- Markdown gets its own importer: the text no longer carries `#`, `*` or link markup,
+  the first heading becomes the title, and with `--html-render` (`[html] render`) the
+  file is laid out as formatted pages (headings, lists, tables, code, local images).
 - Office Symbol and Wingdings bullets (U+F0B7 and others) render as Unicode bullets
   instead of being dropped.
 - CSV and TSV files are imported as one record chunk per row, and Apple Mail `.emlx`

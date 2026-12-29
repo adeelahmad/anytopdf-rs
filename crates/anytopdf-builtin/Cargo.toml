@@ -22,6 +22,7 @@ flate2.workspace = true
 infer.workspace = true
 lopdf.workspace = true
 mail-parser.workspace = true
+pulldown-cmark.workspace = true
 regex.workspace = true
 serde.workspace = true
 serde_json.workspace = true

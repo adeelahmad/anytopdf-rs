@@ -504,7 +504,7 @@ mod tests {
         let texts = texts(&run);
         assert_eq!(texts.len(), 4, "{texts:?} {:?}", run.warnings);
         assert!(texts[0].starts_with("Archive: bundle.tar.gz"));
-        assert_eq!(texts[1], "# Notes");
+        assert_eq!(texts[1], "Notes");
         assert!(
             texts[2].starts_with("Archive: 0001-inner.zip"),
             "{}",
