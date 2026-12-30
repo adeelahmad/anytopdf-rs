@@ -265,6 +265,36 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("schedule:", warm_source)
         self.assertNotIn("upload-artifact", warm_source)
 
+    def test_arm64_fallback_is_checked_on_intel_and_run_on_either_apple_silicon_pool(self):
+        fallback = job_source(self.release, "package-arm64-fallback")
+        check = "bash scripts/check-macos-package.sh dist/anytopdf-*-aarch64-apple-darwin.tar.gz\n"
+        runs = [run_source(step) for step in step_sources(fallback) if "        run: " in step]
+        self.assertEqual(runs.count(check), 1)
+        self.assertLess(fallback.index("check-macos-package.sh"), fallback.index("upload-artifact"))
+        smoke = job_source(self.release, "smoke-arm64-fallback")
+        retry = job_source(self.release, "smoke-arm64-fallback-retry")
+        self.assertIn("runs-on: macos-15\n", smoke)
+        self.assertIn("runs-on: macos-26\n", retry)
+        self.assertIn("check-macos-package.sh archives/anytopdf-*-aarch64-apple-darwin.tar.gz --run", smoke)
+        self.assertIn("steps: &smoke-arm64-steps", smoke)
+        self.assertIn("steps: *smoke-arm64-steps", retry)
+        self.assertIn("needs.smoke-arm64-fallback.result == 'cancelled'", retry)
+        publish = job_source(self.release, "publish")
+        self.assertIn("smoke-arm64-fallback-retry]", publish)
+        self.assertIn("needs.smoke-arm64-fallback-retry.result != 'failure'", publish)
+        note = next(run_source(step) for step in step_sources(publish)
+                    if "Note a fallback-built" in step)
+        for smoke_result, retry_result, tested in (("success", "skipped", True),
+                                                   ("cancelled", "success", True),
+                                                   ("cancelled", "cancelled", False)):
+            result = self.shell(note, self.root, SMOKE=smoke_result, RETRY=retry_result)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            text = (self.root / "release-notes.md").read_text(encoding="utf-8")
+            (self.root / "release-notes.md").unlink()
+            self.assertEqual("smoke-tested on an Apple Silicon runner" in text, tested, text)
+            if not tested:
+                self.assertIn("only checked on the Intel Mac", text)
+
     def test_no_retired_runner_labels(self):
         # GitHub rejects retired images before any step runs ("configuration not supported").
         for name in ("ci", "release", "release-cache", "pages"):

@@ -122,6 +122,16 @@ Apple Silicon/Intel macOS, ARM64/x86-64 Linux musl, and Windows x86-64 MSVC. Lin
 uses `NO_DEFAULT_FEATURES=1`; Windows uses the static CRT flags in
 `.cargo/config.toml`. Every target runs `make package`, including a smoke test.
 
+If GitHub assigns no Apple Silicon runner, the `aarch64-apple-darwin` package is
+cross-built on an Intel Mac instead. An Intel Mac cannot run arm64 code, so there
+`scripts/check-macos-package.sh` only inspects the package: checksum, arm64-only
+binaries, valid code signatures, system libraries only, and macOS 11 or older as
+the minimum. The package is then run (`--run`: plugin manifests and
+`scripts/smoke.py`) on a `macos-15` Apple Silicon runner, and on `macos-26`, a
+separate pool, if none was free. If neither ran it, the release notes say the
+package was only inspected on Intel. Try the path without a tag with a
+`workflow_dispatch` run and `force_arm64_fallback=true`.
+
 ## Conventional Commits and SemVer
 
 Use `type(scope): description` or `type: description`, with a blank line before

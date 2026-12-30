@@ -184,6 +184,9 @@ jobs:
             [[ "$binary" == *.d ]] && continue
             test "$(lipo -archs "$binary")" = arm64 || { echo "$binary is not arm64" >&2; exit 1; }
           done
+      - name: Check the package without running it (Intel cannot run arm64)
+        if: steps.need.outputs.build == 'true'
+        run: bash scripts/check-macos-package.sh dist/anytopdf-*-aarch64-apple-darwin.tar.gz
       - uses: actions/upload-artifact@v4
         if: steps.need.outputs.build == 'true'
         with:
@@ -197,7 +200,7 @@ jobs:
     if: ${{ !cancelled() && needs.package-arm64-fallback.outputs.built == 'true' }}
     runs-on: macos-15
     timeout-minutes: 30
-    steps:
+    steps: &smoke-arm64-steps
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
@@ -209,24 +212,25 @@ jobs:
           name: anytopdf-aarch64-apple-darwin-fallback
           path: archives
       - name: Smoke-test the cross-built package on Apple Silicon
-        run: |
-          test "$(uname -m)" = arm64
-          cd archives
-          archive=$(ls anytopdf-*-aarch64-apple-darwin.tar.gz)
-          shasum -a 256 -c "$archive.sha256"
-          tar -xzf "$archive"
-          folder="$PWD/${archive%.tar.gz}"
-          for plugin in "$folder"/plugins/anytopdf-plugin-*; do
-            "$plugin" --anytopdf-manifest >/dev/null
-          done
-          cd ..
-          python scripts/smoke.py --binary "$folder/anytopdf"
+        run: bash scripts/check-macos-package.sh archives/anytopdf-*-aarch64-apple-darwin.tar.gz --run
+        env:
+          PYTHON: python
+
+  # macos-26 arm64 runners come from a separate pool, so they are often free
+  # when no macos-15 arm64 runner is assigned.
+  smoke-arm64-fallback-retry:
+    name: Smoke (aarch64-apple-darwin fallback, Apple Silicon, macos-26)
+    needs: [package-arm64-fallback, smoke-arm64-fallback]
+    if: ${{ !cancelled() && needs.package-arm64-fallback.outputs.built == 'true' && needs.smoke-arm64-fallback.result == 'cancelled' }}
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps: *smoke-arm64-steps
 
   publish:
     name: Publish GitHub Release
-    needs: [package, package-arm64-fallback, smoke-arm64-fallback]
+    needs: [package, package-arm64-fallback, smoke-arm64-fallback, smoke-arm64-fallback-retry]
     # The archive inventory below still requires all five packages.
-    if: ${{ !cancelled() && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && needs.package-arm64-fallback.result != 'failure' && needs.smoke-arm64-fallback.result != 'failure' }}
+    if: ${{ !cancelled() && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && needs.package-arm64-fallback.result != 'failure' && needs.smoke-arm64-fallback.result != 'failure' && needs.smoke-arm64-fallback-retry.result != 'failure' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -248,11 +252,12 @@ jobs:
         if: needs.package-arm64-fallback.outputs.built == 'true'
         env:
           SMOKE: ${{ needs.smoke-arm64-fallback.result }}
+          RETRY: ${{ needs.smoke-arm64-fallback-retry.result }}
         run: |
-          if [[ "$SMOKE" == success ]]; then
+          if [[ "$SMOKE" == success || "$RETRY" == success ]]; then
             tested='It was smoke-tested on an Apple Silicon runner before publication.'
           else
-            tested='No Apple Silicon runner was free to smoke-test it either, so this package was not run on Apple Silicon before publication.'
+            tested='No Apple Silicon runner was free to smoke-test it either, so it was not run before publication. It was only checked on the Intel Mac: arm64-only, validly signed, and linked only to libraries every Mac has.'
           fi
           printf '\n> The Apple Silicon (aarch64-apple-darwin) package was cross-built on an Intel Mac because GitHub assigned no Apple Silicon runner. %s\n' "$tested" >> release-notes.md
       - uses: actions/download-artifact@v4
