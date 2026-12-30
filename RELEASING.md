@@ -114,7 +114,9 @@ archive before distributing it.
 ## GitHub CI/CD
 
 `.github/workflows/ci.yml` runs `make ci` on Linux, macOS and Windows for branch
-pushes, pull requests and manual runs. Rust dependencies/builds are cached. Both
+pushes, pull requests and manual runs (macOS on an Intel runner, `macos-15-intel`:
+GitHub often has no Apple Silicon runner free, and a job no runner picks up is
+cancelled, which fails CI and blocks releases). Rust dependencies/builds are cached. Both
 feature configurations must pass, and Linux additionally requires Poppler checks.
 
 `.github/workflows/release.yml` uses direct shell builds on native runners for
