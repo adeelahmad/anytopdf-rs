@@ -1,13 +1,13 @@
 {
-  "version": "0.6.0",
+  "version": "0.6.1",
   "description": "Convert media and documents into searchable, RAG-friendly PDFs",
   "homepage": "https://github.com/adeelahmad/anytopdf-rs",
   "license": "MIT|Apache-2.0",
   "architecture": {
     "64bit": {
-      "url": "https://github.com/adeelahmad/anytopdf-rs/releases/download/v0.6.0/anytopdf-0.6.0-x86_64-pc-windows-msvc.zip",
-      "hash": "9d66e7c83d5ae70865a0307f37f67cc9329ef1723ca4a56efbe8357fa072db15",
-      "extract_dir": "anytopdf-0.6.0-x86_64-pc-windows-msvc"
+      "url": "https://github.com/adeelahmad/anytopdf-rs/releases/download/v0.6.1/anytopdf-0.6.1-x86_64-pc-windows-msvc.zip",
+      "hash": "26852fb9bf61c9de83f07089c39023312c067cbfdefeaee77464554b926910c6",
+      "extract_dir": "anytopdf-0.6.1-x86_64-pc-windows-msvc"
     }
   },
   "bin": "anytopdf.exe",

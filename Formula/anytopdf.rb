@@ -2,28 +2,28 @@
 class Anytopdf < Formula
   desc "Convert media and documents into searchable, RAG-friendly PDFs"
   homepage "https://github.com/adeelahmad/anytopdf-rs"
-  version "0.6.0"
+  version "0.6.1"
   license any_of: ["MIT", "Apache-2.0"]
 
   on_macos do
     on_arm do
-      url "https://github.com/adeelahmad/anytopdf-rs/releases/download/v0.6.0/anytopdf-0.6.0-aarch64-apple-darwin.tar.gz"
-      sha256 "1d905b41d3e81ed06821de8fea6907209679a5a2e691270bb360011d88b0ff3e"
+      url "https://github.com/adeelahmad/anytopdf-rs/releases/download/v0.6.1/anytopdf-0.6.1-aarch64-apple-darwin.tar.gz"
+      sha256 "c4812954db1b185e9e4359f37bc046cb665ab99228658a16422b6e9e71e3c618"
     end
     on_intel do
-      url "https://github.com/adeelahmad/anytopdf-rs/releases/download/v0.6.0/anytopdf-0.6.0-x86_64-apple-darwin.tar.gz"
-      sha256 "2b286f394e521e71de55e883b5136dad265d16b19149e3e1984e3d248e2da48a"
+      url "https://github.com/adeelahmad/anytopdf-rs/releases/download/v0.6.1/anytopdf-0.6.1-x86_64-apple-darwin.tar.gz"
+      sha256 "214ea292d34a6317bab43cfd9469c837e8662d6e15569dd5ba964ead2d5d81ad"
     end
   end
 
   on_linux do
     on_arm do
-      url "https://github.com/adeelahmad/anytopdf-rs/releases/download/v0.6.0/anytopdf-0.6.0-aarch64-unknown-linux-musl.tar.gz"
-      sha256 "ecb573550cc266786f614cdbfe6358aea2baeada695e453fc922dd4272727995"
+      url "https://github.com/adeelahmad/anytopdf-rs/releases/download/v0.6.1/anytopdf-0.6.1-aarch64-unknown-linux-musl.tar.gz"
+      sha256 "8b8cdcdccb8e3f70389c21e50049ddc6f49c66daa53c2efa0077a6426b995576"
     end
     on_intel do
-      url "https://github.com/adeelahmad/anytopdf-rs/releases/download/v0.6.0/anytopdf-0.6.0-x86_64-unknown-linux-musl.tar.gz"
-      sha256 "be63819dd4ccbe6c1230d77605efa44bb3210a79633fe193f63d6f7a65866ada"
+      url "https://github.com/adeelahmad/anytopdf-rs/releases/download/v0.6.1/anytopdf-0.6.1-x86_64-unknown-linux-musl.tar.gz"
+      sha256 "d51bce3ac9122a1ee7a4a9e4c3216b69b0eb996d65d2a95d7244bb8ab124aa81"
     end
   end
 
