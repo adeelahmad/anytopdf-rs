@@ -134,6 +134,13 @@ separate pool, if none was free. If neither ran it, the release notes say the
 package was only inspected on Intel. Try the path without a tag with a
 `workflow_dispatch` run and `force_arm64_fallback=true`.
 
+The container image (`ghcr.io/adeelahmad/anytopdf-rs`, linux/amd64 and linux/arm64)
+is built from the same musl archives. Before it is pushed, each architecture is
+built and run on a machine of that architecture (`ubuntu-24.04`, `ubuntu-24.04-arm`)
+by `scripts/container-smoke.sh`: the architecture inside the container, every
+plugin, the bundled tools and a text and image conversion. After a tag push the
+published image is pulled and checked the same way on both architectures.
+
 ## Conventional Commits and SemVer
 
 Use `type(scope): description` or `type: description`, with a blank line before
