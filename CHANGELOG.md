@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.6.1 - 2026-12-30
+
+Faster release binaries and a more dependable Apple Silicon package.
+
+### Behaviour changes
+
+- Release binaries are built with thin link-time optimization: conversion is 3-6%
+  faster in our benchmarks and binaries are about 10% larger (RELEASING.md, "Thin LTO").
+- The Apple Silicon (aarch64-apple-darwin) package is always published, even when
+  GitHub has no Apple Silicon build machine free: it is then built on an Intel Mac,
+  inspected there, and run on Apple Silicon before publication when a runner is free.
+  The release notes say which happened.
+
+### Commit history
+
+#### Maintenance
+
+- dist: serve the v0.6.0 Homebrew formula and Scoop manifest (#79) (4b341e46)
+- build CI smoke binaries without LTO so macOS verify finishes (#80) (cf45c08b)
+- release: cross-build the Apple Silicon package on Intel when no arm64 runner is assigned (#81) (05bc02cc)
+- release: keep release build caches warm on main so tag runs start warm (#82) (2ca914eb)
+- release: use thin LTO for release builds (#83) (d6e38b15)
+- release: check the Intel-built Apple Silicon package and retry its smoke on macos-26 (#84) (e74fb6c7)
+- run the macOS check on Intel so a lack of Apple Silicon runners cannot stall CI (#85) (7f4d678c)
+
 ## 0.6.0
 
 Big folders: sorted, bookmarked, resumable and split into volumes.
