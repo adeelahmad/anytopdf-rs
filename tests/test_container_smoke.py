@@ -15,7 +15,8 @@ BASH = shutil.which("bash")
 HOST = platform.machine().replace("AMD64", "x86_64").replace("arm64", "aarch64")
 
 # A stand-in for docker: uname reports $FAKE_MACHINE, a conversion writes
-# $FAKE_PDF into the mounted /work folder, and every other run succeeds.
+# $FAKE_PDF into the mounted /work folder, head reads it back as the real
+# image must, and every other run succeeds.
 FAKE_DOCKER = r'''#!/usr/bin/env bash
 set -e
 [[ $1 == run ]] || exit 1
@@ -31,6 +32,7 @@ done
 shift  # image
 case $entry in
   uname) echo "$FAKE_MACHINE" ;;
+  head) [[ $* == "-c 5 /work/out.pdf" ]] && head -c 5 "$work/out.pdf" ;;
   "") if [[ $* == *"-o out.pdf"* ]]; then printf '%s' "$FAKE_PDF" > "$work/out.pdf"; fi ;;
   *anytopdf-plugin-$FAKE_BROKEN_PLUGIN) exit 1 ;;
 esac

@@ -43,7 +43,11 @@ with open(sys.argv[1], "wb") as out:
 PYTHON
 "$docker" run --rm -v "$work:/work" "$image" notes.txt photo.png -o out.pdf
 [[ -s $work/out.pdf ]] || fail "$image wrote no PDF"
-[[ $(head -c 5 "$work/out.pdf") == %PDF- ]] || fail "$image wrote something that is not a PDF"
+# The image's own user owns out.pdf and may leave it unreadable here, so
+# read its first bytes from inside the container.
+magic=$("$docker" run --rm -v "$work:/work" --entrypoint head "$image" -c 5 /work/out.pdf) ||
+  fail "$image could not read back out.pdf"
+[[ $magic == %PDF- ]] || fail "$image wrote something that is not a PDF"
 "$docker" run --rm --entrypoint sh "$image" -c 'command -v tesseract && command -v ffmpeg && command -v exiftool' >/dev/null \
   || fail "$image is missing tesseract, ffmpeg or exiftool"
 echo "ok: $image runs natively on $arch and converted text and an image to a PDF"
