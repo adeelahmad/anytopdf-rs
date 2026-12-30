@@ -225,8 +225,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("dtolnay/rust-toolchain@1.92.0", verify)
         self.assertIn("components: rustfmt, clippy", verify)
         self.assertIn("make ci", verify)
-        for runner in ("ubuntu-24.04", "macos-15", "windows-2025"):
-            self.assertIn(runner, verify)
+        self.assertIn("os: [ubuntu-24.04, macos-15-intel, windows-2025]", verify)
         package = job_source(self.release, "package")
         targets = re.findall(r"^\s+target:\s*([\w-]+)\s*$", package, re.MULTILINE)
         self.assertEqual(set(targets), set(TARGETS))
@@ -294,6 +293,14 @@ class WorkflowTests(unittest.TestCase):
             self.assertEqual("smoke-tested on an Apple Silicon runner" in text, tested, text)
             if not tested:
                 self.assertIn("only checked on the Intel Mac", text)
+
+    def test_required_checks_avoid_the_scarce_apple_silicon_pool(self):
+        # A job that no runner picks up is cancelled, which fails CI and every
+        # release that waits on it, so CI's required jobs avoid macOS arm64 labels.
+        labels = set(re.findall(r"runs-on:\s*([\w.-]+)", self.ci))
+        labels |= set(re.findall(r"os: \[([^\]]*)\]", self.ci)[0].replace(" ", "").split(","))
+        self.assertFalse(labels & {"macos-latest", "macos-15", "macos-26"}, labels)
+        self.assertIn("macos-15-intel", labels)
 
     def test_no_retired_runner_labels(self):
         # GitHub rejects retired images before any step runs ("configuration not supported").
