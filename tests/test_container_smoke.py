@@ -90,6 +90,9 @@ class ContainerWorkflowTests(unittest.TestCase):
         self.assertIn("runner: ubuntu-24.04\n            arch: amd64\n            machine: x86_64", smoke)
         self.assertIn("bash scripts/container-smoke.sh anytopdf:smoke ${{ matrix.machine }}", smoke)
         self.assertNotIn("setup-qemu", smoke)
+        # A Mac package job with no runner must not stop the Linux images being run.
+        self.assertIn("needs.package.result != 'skipped'", smoke)
+        self.assertNotIn("needs.package.result == 'success'", smoke)
         container = self.job("container")
         self.assertIn("needs: [package, publish, container-smoke]", container)
         self.assertIn("needs.container-smoke.result == 'success'", container)

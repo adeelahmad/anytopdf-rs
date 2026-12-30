@@ -338,7 +338,10 @@ jobs:
   container-smoke:
     name: Container smoke (${{ matrix.arch }})
     needs: package
-    if: ${{ !cancelled() && needs.package.result == 'success' }}
+    # Runs even when another target's package job failed or got no runner
+    # (the Apple Silicon Mac pool is often empty): it only needs the two
+    # Linux archives, and the download step fails if either is missing.
+    if: ${{ !cancelled() && needs.package.result != 'skipped' }}
     strategy:
       fail-fast: false
       matrix:
